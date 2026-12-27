@@ -12,6 +12,7 @@ import uuid
 import shutil
 import tempfile
 import zipfile
+import ssl
 from typing import Optional
 
 import decky
@@ -62,7 +63,12 @@ class Plugin:
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             timeout = aiohttp.ClientTimeout(total=15, connect=10)
-            self._session = aiohttp.ClientSession(timeout=timeout)
+            # Create SSL context that doesn't verify certificates (SteamOS compatibility)
+            ssl_context = ssl.create_default_context()
+            ssl_context.check_hostname = False
+            ssl_context.verify_mode = ssl.CERT_NONE
+            connector = aiohttp.TCPConnector(ssl=ssl_context)
+            self._session = aiohttp.ClientSession(timeout=timeout, connector=connector)
         return self._session
 
     def _derive_keys(self, master_key: bytes) -> None:
@@ -369,16 +375,21 @@ class Plugin:
     async def check_for_update(self) -> dict:
         """Check GitHub releases for a newer version."""
         try:
+            decky.logger.info("Checking for updates...")
             session = await self._get_session()
             async with session.get(
                 "https://api.github.com/repos/binarygeek119/deck-bitwarden/releases/latest"
             ) as resp:
                 if resp.status != 200:
+                    error_text = await resp.text()
+                    decky.logger.error(f"GitHub API error ({resp.status}): {error_text}")
                     return {"success": False, "error": f"GitHub API error ({resp.status})"}
                 release = await resp.json()
 
             latest_tag = release.get("tag_name", "").lstrip("v")
             current = self._get_current_version()
+            
+            decky.logger.info(f"Current version: {current}, Latest version: {latest_tag}")
 
             if not latest_tag:
                 return {"success": False, "error": "No release found"}
@@ -389,18 +400,22 @@ class Plugin:
 
             try:
                 is_newer = parse_version(latest_tag) > parse_version(current)
-            except Exception:
+            except Exception as e:
+                decky.logger.error(f"Version comparison error: {e}")
                 is_newer = latest_tag != current
+
+            download_url = release.get("assets", [{}])[0].get("browser_download_url", "")
+            decky.logger.info(f"Update available: {is_newer}, Download URL: {download_url}")
 
             return {
                 "success": True,
                 "current_version": current,
                 "latest_version": latest_tag,
                 "update_available": is_newer,
-                "download_url": release.get("assets", [{}])[0].get("browser_download_url", ""),
+                "download_url": download_url,
             }
         except Exception as e:
-            decky.logger.error(f"Decky Bitwarden update check error: {e}")
+            decky.logger.error(f"Decky Bitwarden update check error: {e}", exc_info=True)
             return {"success": False, "error": str(e)}
 
     async def perform_update(self) -> dict:

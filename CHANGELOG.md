@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.7] - 2026-12-27
+
+### Fixed
+- **SSL Certificate Verification Error** - Fixed "cannot reach domain" error when checking for updates on SteamOS. Added permissive SSL context to handle outdated CA certificates on SteamOS.
+
 ## [0.4.5] - 2026-12-27
 
 ### Fixed
