@@ -112,17 +112,22 @@ class Plugin:
         enc = settings.get("master_password_enc")
         if isinstance(enc, str) and enc:
             try:
-                return self._decrypt_secret(enc)
+                pw = self._decrypt_secret(enc)
+                if pw:
+                    return pw
+                decky.logger.error("Decrypted saved master password is empty")
             except Exception as e:
                 decky.logger.error(f"Failed to decrypt saved master password: {e}")
-                return ""
         legacy = settings.get("master_password")
         if isinstance(legacy, str) and legacy:
-            settings["password_hash"] = hash_password(legacy)
-            settings["master_password_enc"] = self._encrypt_secret(legacy)
-            del settings["master_password"]
-            self._save_settings(settings)
-            decky.logger.info("Migrated plaintext master password to hashed/encrypted storage")
+            try:
+                settings["password_hash"] = hash_password(legacy)
+                settings["master_password_enc"] = self._encrypt_secret(legacy)
+                settings.pop("master_password", None)
+                self._save_settings(settings)
+                decky.logger.info("Migrated plaintext master password to hashed/encrypted storage")
+            except Exception as e:
+                decky.logger.error(f"Could not migrate plaintext password, using in-memory: {e}")
             return legacy
         return ""
 
@@ -464,14 +469,50 @@ class Plugin:
                 self._access_token = None
                 return {"success": False, "error": f"Cannot reach server: {e}"}
 
+            # Some server versions omit ciphers from /api/sync; fall back to /api/ciphers.
+            ciphers = sync_data.get("ciphers") or []
+            if not isinstance(ciphers, list) and isinstance(ciphers, dict):
+                ciphers = list(ciphers.values())
+            if not ciphers:
+                decky.logger.info("get_vault: no ciphers in /api/sync, trying /api/ciphers")
+                extra = []
+                continuation = None
+                for _ in range(10):
+                    params = {"continuationToken": continuation} if continuation else None
+                    try:
+                        async with self._request("GET", f"{server_url}/api/ciphers", headers=headers, params=params) as resp:
+                            if resp.status != 200:
+                                decky.logger.warning(f"get_vault: /api/ciphers returned {resp.status}")
+                                break
+                            page = await resp.json()
+                    except Exception as e:
+                        decky.logger.warning(f"get_vault: /api/ciphers failed: {e}")
+                        break
+                    data = page.get("data") or []
+                    if isinstance(data, list):
+                        extra.extend(data)
+                    continuation = page.get("continuationToken")
+                    if not continuation:
+                        break
+                ciphers = extra
+
+            type_counts: dict = {}
+            for c in ciphers:
+                t = str(c.get("type"))
+                type_counts[t] = type_counts.get(t, 0) + 1
+            decky.logger.info(
+                f"get_vault: sync keys={sorted(sync_data.keys())}, ciphers={len(ciphers)}, types={type_counts}"
+            )
+
             items = []
+            decrypt_failures = 0
             search_lower = search.lower() if search else ""
 
-            for cipher in sync_data.get("ciphers", []):
-                # type 1 = login
-                if cipher.get("type") != 1:
+            for cipher in ciphers:
+                # type 1 = login (accept int or string)
+                if str(cipher.get("type")) != "1":
                     continue
-                if cipher.get("deletedDate") is not None:
+                if cipher.get("deletedDate"):
                     continue
 
                 name = self._decrypt_cipher_string(cipher.get("name", ""))
@@ -480,6 +521,12 @@ class Plugin:
                 password = self._decrypt_cipher_string(login_data.get("password", ""))
                 uris_raw = login_data.get("uris") or []
                 uris = [self._decrypt_cipher_string(u.get("uri", "")) for u in uris_raw]
+
+                if any(
+                    isinstance(v, str) and ("decryption error" in v or "MAC verification failed" in v)
+                    for v in (name, username, password) + tuple(uris)
+                ):
+                    decrypt_failures += 1
 
                 # Apply search filter
                 if search_lower:
@@ -500,6 +547,11 @@ class Plugin:
 
             # Sort: favorites first, then alphabetical
             items.sort(key=lambda i: (not i["favorite"], i["name"].lower()))
+            decky.logger.info(f"get_vault: returning {len(items)} login items (decrypt_failures={decrypt_failures})")
+            if decrypt_failures:
+                decky.logger.warning(
+                    "get_vault: some fields failed decryption (wrong symmetric key or unsupported cipher format)"
+                )
 
             return {"success": True, "items": items}
 

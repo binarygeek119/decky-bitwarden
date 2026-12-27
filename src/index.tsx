@@ -130,6 +130,7 @@ function SettingsPanel({
   const [error, setError] = useState(initialError || "");
   const [configLoading, setConfigLoading] = useState(true);
   const [hasSavedPassword, setHasSavedPassword] = useState(false);
+  const [autoTried, setAutoTried] = useState(false);
 
   const loadConfig = async () => {
     setConfigLoading(true);
@@ -140,15 +141,38 @@ function SettingsPanel({
       setServerUrl(config.server_url || "https://vault.bitwarden.com");
       setEmail(config.email || "");
       setHasSavedPassword(!!config.has_password);
+      return config;
     } catch (e) {
       console.error("[Decky Bitwarden] Failed to load config:", e);
+      return null;
     } finally {
       setConfigLoading(false);
     }
   };
 
   useEffect(() => {
-    loadConfig();
+    (async () => {
+      const config = await loadConfig();
+      // Auto-login when saved credentials exist and we weren't shown a restore error.
+      if (!autoTried && !initialError && config?.has_password && config?.email) {
+        setAutoTried(true);
+        setLoading(true);
+        setError("");
+        try {
+          const result = await login();
+          if (result.success) {
+            toaster.toast({ title: "Decky Bitwarden", body: "Logged in!" });
+            onLoggedIn();
+            return;
+          }
+          setError(result.error || "Auto-login failed. Enter your master password.");
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "Auto-login failed");
+        } finally {
+          setLoading(false);
+        }
+      }
+    })();
   }, []);
 
   const handleLogin = async () => {
@@ -222,7 +246,7 @@ function SettingsPanel({
       )}
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={handleLogin} disabled={loading || configLoading}>
-          {loading ? "Logging in…" : configLoading ? "Loading saved config…" : "Login"}
+          {loading ? "Logging in…" : configLoading ? "Loading saved config…" : hasSavedPassword && !password ? "Login (use saved password)" : "Login"}
         </ButtonItem>
       </PanelSectionRow>
       {error && (

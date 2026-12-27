@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.8] - 2026-12-27
+
+### Fixed
+- **Auto-login on plugin reopen** - When saved credentials exist, the login screen now auto-attempts login on open (and the button shows "Login (use saved password)"). Backend decryption/migration of saved master password is more resilient and logs failures instead of silently returning empty.
+- **Empty vault / missing login entries** - Added fallback to `/api/ciphers` (with pagination) when `/api/sync` returns no ciphers, accept `type` as int or string, treat empty-string `deletedDate` as not deleted, and add diagnostic logging (response keys, cipher counts by type, returned login items, decryption failures).
+
+## [0.5.7] - 2026-12-27
+
+### Fixed
+- (internal/unreleased build rolled into 0.5.8)
+
 ## [0.5.6] - 2026-12-27
 
 ### Fixed
