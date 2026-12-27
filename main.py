@@ -84,15 +84,21 @@ class Plugin:
     def _get_or_create_key(self) -> bytes:
         """Device-local 256-bit encryption key (0600) used to protect secrets in settings.json."""
         key_path = self._key_file()
-        if os.path.exists(key_path):
-            with open(key_path, "r") as f:
-                return base64.b64decode(f.read().strip())
+        try:
+            if os.path.exists(key_path):
+                with open(key_path, "r") as f:
+                    return base64.b64decode(f.read().strip())
+        except Exception as e:
+            decky.logger.error(f"Failed to read key file {key_path}: {e}")
         key = secrets.token_bytes(32)
         os.makedirs(os.path.dirname(key_path), exist_ok=True)
         fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(base64.b64encode(key).decode("ascii"))
-        os.chmod(key_path, 0o600)
+        try:
+            os.chmod(key_path, 0o600)
+        except Exception:
+            pass
         return key
 
     def _encrypt_secret(self, plaintext: str) -> str:
@@ -292,12 +298,21 @@ class Plugin:
             return {"success": False, "error": f"Failed to save settings: {str(e)}"}
 
     async def get_config(self) -> dict:
-        settings = self._load_settings()
-        return {
-            "server_url": self._server_url(),
-            "email": settings.get("email", ""),
-            "has_password": bool(self._get_master_password()),
-        }
+        try:
+            settings = self._load_settings()
+            return {
+                "server_url": self._server_url(),
+                "email": settings.get("email", ""),
+                "has_password": bool(self._get_master_password()),
+            }
+        except Exception as e:
+            decky.logger.error(f"get_config error: {e}", exc_info=True)
+            settings = self._load_settings()
+            return {
+                "server_url": settings.get("server_url", "https://vault.bitwarden.com"),
+                "email": settings.get("email", ""),
+                "has_password": bool(settings.get("master_password_enc") or settings.get("master_password")),
+            }
 
     async def login(self) -> dict:
         settings = self._load_settings()
@@ -756,6 +771,31 @@ class Plugin:
             decky.logger.error(f"Update flow test failed: {e}")
             return {"success": False, "error": str(e), "step": "unknown"}
 
+    # ── frontend callable aliases (Decky uses exact method names) ──
+    async def getConfig(self) -> dict:
+        return await self.get_config()
+
+    async def isLoggedIn(self) -> dict:
+        return await self.is_logged_in()
+
+    async def getVault(self, search: str = "") -> dict:
+        return await self.get_vault(search)
+
+    async def syncVault(self) -> dict:
+        return await self.sync_vault()
+
+    async def getVersion(self) -> dict:
+        return await self.get_version()
+
+    async def checkForUpdate(self) -> dict:
+        return await self.check_for_update()
+
+    async def performUpdate(self) -> dict:
+        return await self.perform_update()
+
+    async def testUpdateFlow(self) -> dict:
+        return await self.test_update_flow()
+
     # ── session state ─────────────────────────────────────────
 
     def _has_saved_credentials(self) -> bool:
@@ -768,23 +808,27 @@ class Plugin:
 
     async def is_logged_in(self) -> dict:
         """Return session state, auto-logging in from settings.json when no token is held."""
-        if self._access_token:
-            decky.logger.info("is_logged_in: active session present")
-            return {"logged_in": True}
-        if self._logged_out:
-            decky.logger.info("is_logged_in: user logged out explicitly")
-            return {"logged_in": False}
-        if not self._has_saved_credentials():
-            decky.logger.info("is_logged_in: no saved credentials")
-            return {"logged_in": False}
-        decky.logger.info("Auto-login: attempting session restore from saved settings")
-        result = await self.login()
-        decky.logger.info(f"Auto-login: result success={result.get('success')}")
-        return {
-            "logged_in": bool(result.get("success")),
-            "auto_login": True,
-            "error": result.get("error"),
-        }
+        try:
+            if self._access_token:
+                decky.logger.info("is_logged_in: active session present")
+                return {"logged_in": True}
+            if self._logged_out:
+                decky.logger.info("is_logged_in: user logged out explicitly")
+                return {"logged_in": False}
+            if not self._has_saved_credentials():
+                decky.logger.info("is_logged_in: no saved credentials")
+                return {"logged_in": False}
+            decky.logger.info("Auto-login: attempting session restore from saved settings")
+            result = await self.login()
+            decky.logger.info(f"Auto-login: result success={result.get('success')}")
+            return {
+                "logged_in": bool(result.get("success")),
+                "auto_login": True,
+                "error": result.get("error"),
+            }
+        except Exception as e:
+            decky.logger.error(f"is_logged_in error: {e}", exc_info=True)
+            return {"logged_in": False, "error": f"{type(e).__name__}: {e}"}
 
     async def logout(self) -> dict:
         """Clear the active session; saved configuration is retained."""

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.9] - 2026-12-27
+
+### Fixed
+- **Frontend/backend callable name mismatch** - Added camelCase backend aliases (`getConfig`, `isLoggedIn`, `getVault`, `syncVault`, `getVersion`, `checkForUpdate`, `performUpdate`, `testUpdateFlow`) so Decky loader resolves the methods the frontend calls. This fixes "Failed to load config: Python Exception" and restores config load, session restore/auto-login, vault sync, and update checks.
+- Made `get_config`/`is_logged_in` defensive so they return safe errors instead of crashing the loader call.
+
 ## [0.5.8] - 2026-12-27
 
 ### Fixed
