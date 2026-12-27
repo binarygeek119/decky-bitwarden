@@ -534,21 +534,23 @@ function UpdaterPanel() {
 function Content() {
   const [loggedIn, setLoggedIn] = useState(false);
 
-  if (!loggedIn) {
-    return <SettingsPanel onLoggedIn={() => setLoggedIn(true)} />;
-  }
-
   return (
     <>
-      <VaultPanel />
-      <PanelSection title="Session">
-        <PanelSectionRow>
-          <ButtonItem layout="below" onClick={() => setLoggedIn(false)}>
-            Logout
-          </ButtonItem>
-        </PanelSectionRow>
-      </PanelSection>
       <UpdaterPanel />
+      {!loggedIn ? (
+        <SettingsPanel onLoggedIn={() => setLoggedIn(true)} />
+      ) : (
+        <>
+          <VaultPanel />
+          <PanelSection title="Session">
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={() => setLoggedIn(false)}>
+                Logout
+              </ButtonItem>
+            </PanelSectionRow>
+          </PanelSection>
+        </>
+      )}
     </>
   );
 }
