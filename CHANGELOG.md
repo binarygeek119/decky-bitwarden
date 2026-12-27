@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-27
+
+### Fixed
+- **Corrupted saved server URL (`https://https:/...`)** - `configure`, `get_config`, and `_server_url` now normalize duplicated/malformed schemes (e.g. `https:/host`, `https://https://host`, missing scheme, trailing slashes) instead of trying to resolve a host literally named `https`. This fixes `ClientConnectorDNSError: Cannot connect to host https:443` on pre-login.
+
 ## [0.5.0] - 2026-12-27
 
 ### Fixed

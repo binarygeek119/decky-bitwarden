@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import zipfile
 import ssl
+import re
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -62,12 +63,28 @@ class Plugin:
         with open(self._settings_file(), "w") as f:
             json.dump(settings, f, indent=2)
 
+    @staticmethod
+    def _normalize_server_url(value: str) -> str:
+        """Clean up duplicated/malformed schemes like 'https://https:/host' from TextField input."""
+        url = (value or "").strip()
+        use_http = False
+        # Repeatedly strip leading scheme prefixes (handles "https:/host", "https://https://host", etc.)
+        while True:
+            m = re.match(r"^(https?):/*", url, re.IGNORECASE)
+            if not m:
+                break
+            if m.group(1).lower() == "http":
+                use_http = True
+            url = url[m.end():].strip()
+        url = url.lstrip("/").rstrip("/")
+        if not url:
+            return "https://vault.bitwarden.com"
+        return f"{'http' if use_http else 'https'}://{url}"
+
     def _server_url(self) -> str:
-        settings = self._load_settings()
-        url = (settings.get("server_url") or "https://vault.bitwarden.com").strip().rstrip("/")
-        if not url.startswith(("http://", "https://")):
-            url = "https://" + url
-        return url
+        return self._normalize_server_url(
+            self._load_settings().get("server_url", "https://vault.bitwarden.com")
+        )
 
     async def _get_session(self, insecure: bool = False) -> aiohttp.ClientSession:
         if (
@@ -182,7 +199,7 @@ class Plugin:
         """Save configuration settings to disk."""
         try:
             settings = self._load_settings()
-            settings["server_url"] = server_url.rstrip("/") if server_url else "https://vault.bitwarden.com"
+            settings["server_url"] = self._normalize_server_url(server_url)
             settings["email"] = email
             settings["master_password"] = master_password
             if "device_id" not in settings:
@@ -197,7 +214,7 @@ class Plugin:
     async def get_config(self) -> dict:
         settings = self._load_settings()
         return {
-            "server_url": settings.get("server_url", "https://vault.bitwarden.com"),
+            "server_url": self._server_url(),
             "email": settings.get("email", ""),
             "password": settings.get("master_password", ""),
         }
