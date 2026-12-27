@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4] - 2026-12-27
+
+### Fixed
+- **Critical installation fix** - Restructured zip file to include root directory `decky-bitwarden/` as required by Decky Loader
+- Plugin now installs correctly on Steam Deck
+- All previous fixes included (asyncio import, password censoring, settings persistence)
+
+## [0.4.3] - 2026-12-27
+
+### Fixed
+- Added missing `asyncio` import that was preventing plugin from loading
+
+## [0.4.2] - 2026-12-27
+
+### Security
+- Master password is now censored in all log output (shows as `pass****word`)
+
+## [0.4.1] - 2026-12-27
+
+### Changed
+- Settings are now saved before attempting login to prevent data loss
+
 ## [0.4.0] - 2026-12-27
 
 ### Changed
