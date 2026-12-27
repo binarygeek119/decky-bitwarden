@@ -311,10 +311,10 @@ function VaultPanel() {
     loadVault(term, selectedFolder);
   };
 
-  const cycleFolder = () => {
+  const moveFolder = (dir: number) => {
     const options = ["", "__none__", ...folders.map((f) => f.id)];
-    const idx = options.indexOf(selectedFolder);
-    const next = options[(idx + 1) % options.length];
+    const idx = Math.max(0, options.indexOf(selectedFolder));
+    const next = options[(idx + dir + options.length) % options.length];
     setSelectedFolder(next);
     loadVault(search, next);
   };
@@ -424,9 +424,11 @@ function VaultPanel() {
         </PanelSectionRow>
       )}
       <PanelSectionRow>
-        <ButtonItem layout="below" onClick={cycleFolder}>
-          Folder: {selectedFolderName}
-        </ButtonItem>
+        <Focusable style={{ display: "flex", alignItems: "center", gap: 8 }} flow-children="row">
+          <Focusable style={{ padding: "8px 14px", background: "#2a2f36", borderRadius: 4, minWidth: 40, textAlign: "center" }} onActivate={() => moveFolder(-1)} onClick={() => moveFolder(-1)}>◀</Focusable>
+          <div style={{ flex: 1, textAlign: "center", fontSize: 13 }}>Folder: {selectedFolderName}</div>
+          <Focusable style={{ padding: "8px 14px", background: "#2a2f36", borderRadius: 4, minWidth: 40, textAlign: "center" }} onActivate={() => moveFolder(1)} onClick={() => moveFolder(1)}>▶</Focusable>
+        </Focusable>
       </PanelSectionRow>
       <PanelSectionRow>
         <TextField label="Search" value={search} onChange={onSearchChange} />
@@ -994,7 +996,6 @@ function Content() {
         />
       ) : (
         <>
-          <VaultPanel />
           <SecurityPanel onLockNow={() => { if (security?.has_pin) setLocked(true); refreshSecurity(); }} />
           <PanelSection title="Session">
             {security?.has_pin && (
@@ -1008,6 +1009,7 @@ function Content() {
               </ButtonItem>
             </PanelSectionRow>
           </PanelSection>
+          <VaultPanel />
         </>
       )}
     </>
