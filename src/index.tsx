@@ -6,7 +6,7 @@ import {
   Spinner,
 } from "@decky/ui";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { FaKey } from "react-icons/fa";
 
 // ── typed wrappers around Python backend methods ────────────
@@ -268,10 +268,13 @@ function VaultPanel() {
   const [selected, setSelected] = useState<VaultItem | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [offline, setOffline] = useState(false);
+  const requestSeq = useRef(0);
 
   const loadVault = async (term: string) => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     const result = await getVault(term);
+    if (seq !== requestSeq.current) return; // stale response
     setLoading(false);
     if (result.success && result.items) {
       setItems(result.items);
@@ -289,8 +292,9 @@ function VaultPanel() {
   }, []);
 
   const handleSearch = (value: string) => {
-    setSearch(value);
-    loadVault(value);
+    const term = (value ?? "").toString();
+    setSearch(term);
+    loadVault(term);
   };
 
   // Use useCallback with extractValue for the search onChange
