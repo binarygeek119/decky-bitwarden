@@ -267,6 +267,7 @@ function VaultPanel() {
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<VaultItem | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [offline, setOffline] = useState(false);
 
   const loadVault = async (term: string) => {
     setLoading(true);
@@ -274,6 +275,10 @@ function VaultPanel() {
     setLoading(false);
     if (result.success && result.items) {
       setItems(result.items);
+      setOffline(!!(result as any).offline);
+      if ((result as any).offline) {
+        toaster.toast({ title: "Offline Mode", body: "Showing cached vault" });
+      }
     } else if (result.error) {
       toaster.toast({ title: "Error", body: result.error });
     }
@@ -376,6 +381,13 @@ function VaultPanel() {
 
   return (
     <PanelSection title="Vault">
+      {offline && (
+        <PanelSectionRow>
+          <div style={{ fontSize: 11, opacity: 0.7, color: "#ffcc66" }}>
+            Offline: showing cached vault (Sync when online)
+          </div>
+        </PanelSectionRow>
+      )}
       <PanelSectionRow>
         <TextField label="Search" value={search} onChange={onSearchChange} />
       </PanelSectionRow>
