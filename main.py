@@ -626,6 +626,21 @@ class Plugin:
             decky.logger.error(f"Update flow test failed: {e}")
             return {"success": False, "error": str(e), "step": "unknown"}
 
+    # ── session state ─────────────────────────────────────────
+
+    async def is_logged_in(self) -> dict:
+        """Report whether an active session exists in the backend."""
+        return {"logged_in": bool(self._access_token)}
+
+    async def logout(self) -> dict:
+        """Clear the active session; saved configuration is retained."""
+        self._access_token = None
+        self._master_key = None
+        self._enc_key = None
+        self._mac_key = None
+        decky.logger.info("Logout: cleared active session")
+        return {"success": True}
+
     # ── lifecycle ─────────────────────────────────────────────
 
     async def _migration(self):

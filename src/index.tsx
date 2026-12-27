@@ -21,6 +21,8 @@ const getConfig = callable<
 >("getConfig");
 
 const login = callable<[], { success: boolean; error?: string }>("login");
+const isLoggedIn = callable<[], { logged_in: boolean }>("isLoggedIn");
+const logout = callable<[], { success: boolean }>("logout");
 
 const getVault = callable<
   [search: string],
@@ -582,6 +584,35 @@ function UpdaterPanel() {
 // ── root component ───────────────────────────────────────────
 function Content() {
   const [loggedIn, setLoggedIn] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    // The Python backend keeps the session alive across plugin page closes.
+    // Ask it whether we're still logged in instead of resetting on every mount.
+    isLoggedIn()
+      .then((result) => setLoggedIn(!!result.logged_in))
+      .catch(() => setLoggedIn(false))
+      .finally(() => setCheckingSession(false));
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch (e) {
+      console.error("[Decky Bitwarden] Logout error:", e);
+    }
+    setLoggedIn(false);
+  };
+
+  if (checkingSession) {
+    return (
+      <PanelSection title="Session">
+        <PanelSectionRow>
+          <div style={{ fontSize: 12, opacity: 0.7 }}>Restoring session…</div>
+        </PanelSectionRow>
+      </PanelSection>
+    );
+  }
 
   return (
     <>
@@ -593,7 +624,7 @@ function Content() {
           <VaultPanel />
           <PanelSection title="Session">
             <PanelSectionRow>
-              <ButtonItem layout="below" onClick={() => setLoggedIn(false)}>
+              <ButtonItem layout="below" onClick={handleLogout}>
                 Logout
               </ButtonItem>
             </PanelSectionRow>
