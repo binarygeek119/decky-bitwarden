@@ -21,7 +21,10 @@ const getConfig = callable<
 >("getConfig");
 
 const login = callable<[], { success: boolean; error?: string }>("login");
-const isLoggedIn = callable<[], { logged_in: boolean }>("isLoggedIn");
+const isLoggedIn = callable<
+  [],
+  { logged_in: boolean; auto_login?: boolean; error?: string }
+>("isLoggedIn");
 const logout = callable<[], { success: boolean }>("logout");
 
 const getVault = callable<
@@ -113,12 +116,18 @@ async function copyToClipboard(text: string, label: string) {
 }
 
 // ── Settings / Login panel ───────────────────────────────────
-function SettingsPanel({ onLoggedIn }: { onLoggedIn: () => void }) {
+function SettingsPanel({
+  onLoggedIn,
+  initialError,
+}: {
+  onLoggedIn: () => void;
+  initialError?: string;
+}) {
   const [serverUrl, setServerUrl] = useState("https://vault.bitwarden.com");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError || "");
   const [configLoading, setConfigLoading] = useState(true);
 
   const loadConfig = async () => {
@@ -585,12 +594,18 @@ function UpdaterPanel() {
 function Content() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [autoLoginError, setAutoLoginError] = useState("");
 
   useEffect(() => {
     // The Python backend keeps the session alive across plugin page closes.
-    // Ask it whether we're still logged in instead of resetting on every mount.
+    // If no session is held (e.g. Decky restarted), it auto-logs in from settings.json.
     isLoggedIn()
-      .then((result) => setLoggedIn(!!result.logged_in))
+      .then((result) => {
+        setLoggedIn(!!result.logged_in);
+        if (!result.logged_in && result.error) {
+          setAutoLoginError(result.error);
+        }
+      })
       .catch(() => setLoggedIn(false))
       .finally(() => setCheckingSession(false));
   }, []);
@@ -608,7 +623,7 @@ function Content() {
     return (
       <PanelSection title="Session">
         <PanelSectionRow>
-          <div style={{ fontSize: 12, opacity: 0.7 }}>Restoring session…</div>
+          <div style={{ fontSize: 12, opacity: 0.7 }}>Restoring session / auto-logging in…</div>
         </PanelSectionRow>
       </PanelSection>
     );
@@ -618,7 +633,7 @@ function Content() {
     <>
       <UpdaterPanel />
       {!loggedIn ? (
-        <SettingsPanel onLoggedIn={() => setLoggedIn(true)} />
+        <SettingsPanel onLoggedIn={() => setLoggedIn(true)} initialError={autoLoginError} />
       ) : (
         <>
           <VaultPanel />

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3] - 2026-12-27
+
+### Added
+- **Auto-login from `settings.json` on plugin reopen** - When the backend has no active session (e.g. after a Decky restart), opening the plugin now automatically authenticates using the saved server URL, email, and master password before showing the vault. Only an explicit "Logout" keeps you on the login screen.
+- If auto-login fails (e.g. wrong password or server offline), the login screen opens with saved fields pre-filled and the error reason shown.
+
 ## [0.5.2] - 2026-12-27
 
 ### Added / Fixed

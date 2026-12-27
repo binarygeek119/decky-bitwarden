@@ -38,6 +38,7 @@ class Plugin:
         self._session: Optional[aiohttp.ClientSession] = None
         self._insecure_session: bool = False
         self._access_token: Optional[str] = None
+        self._logged_out: bool = False
         self._master_key: Optional[bytes] = None
         self._enc_key: Optional[bytes] = None
         self._mac_key: Optional[bytes] = None
@@ -331,6 +332,7 @@ class Plugin:
                 return {"success": False, "error": f"Login request failed: {e}"}
 
             self._access_token = auth["access_token"]
+            self._logged_out = False
             decky.logger.info("Login: SUCCESS")
             return {"success": True}
 
@@ -628,9 +630,28 @@ class Plugin:
 
     # ── session state ─────────────────────────────────────────
 
+    def _has_saved_credentials(self) -> bool:
+        settings = self._load_settings()
+        email = settings.get("email")
+        password = settings.get("master_password")
+        return (
+            isinstance(email, str) and bool(email.strip())
+            and isinstance(password, str) and bool(password.strip())
+        )
+
     async def is_logged_in(self) -> dict:
-        """Report whether an active session exists in the backend."""
-        return {"logged_in": bool(self._access_token)}
+        """Return session state, auto-logging in from settings.json when no token is held."""
+        if self._access_token:
+            return {"logged_in": True}
+        if self._logged_out or not self._has_saved_credentials():
+            return {"logged_in": False}
+        decky.logger.info("Auto-login: attempting session restore from saved settings")
+        result = await self.login()
+        return {
+            "logged_in": bool(result.get("success")),
+            "auto_login": True,
+            "error": result.get("error"),
+        }
 
     async def logout(self) -> dict:
         """Clear the active session; saved configuration is retained."""
@@ -638,6 +659,7 @@ class Plugin:
         self._master_key = None
         self._enc_key = None
         self._mac_key = None
+        self._logged_out = True
         decky.logger.info("Logout: cleared active session")
         return {"success": True}
 
