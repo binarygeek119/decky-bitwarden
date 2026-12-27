@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.10] - 2026-12-27
+
+### Fixed
+- **Vault entries showing raw encrypted strings** - Fixed cipher-string parsing for Bitwarden type 2 format (`2.iv|ct|mac`, 3 parts) which was incorrectly rejected by a 4-part check; added type 0 support and safer padding/format handling.
+- **Profile symmetric key support** - When sync includes `profile.key`, decrypt it with the stretched master key and use the resulting enc/mac keys for vault item decryption (modern Bitwarden/Vaultwarden account-key model).
+
 ## [0.5.9] - 2026-12-27
 
 ### Fixed

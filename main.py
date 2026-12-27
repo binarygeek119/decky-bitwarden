@@ -228,51 +228,90 @@ class Plugin:
         h_mac.update(b"mac\x01")
         self._mac_key = h_mac.finalize()
 
+    def _decrypt_to_bytes(self, encrypted: str) -> Optional[bytes]:
+        """Decrypt a Bitwarden cipher string to raw bytes."""
+        if not encrypted or self._enc_key is None:
+            return None
+        try:
+            enc_type_s, rest = encrypted.split(".", 1)
+            enc_type = int(enc_type_s)
+        except Exception:
+            return None
+
+        parts = rest.split("|")
+        if enc_type == 2:
+            if len(parts) == 3:
+                iv_b64, data_b64, mac_b64 = parts
+            elif len(parts) == 4:
+                _key_id, iv_b64, data_b64, mac_b64 = parts
+            else:
+                return None
+            if self._mac_key is None:
+                return None
+            try:
+                iv = base64.b64decode(iv_b64)
+                data = base64.b64decode(data_b64)
+                mac = base64.b64decode(mac_b64)
+            except Exception:
+                return None
+            h = crypto_hmac.HMAC(self._mac_key, hashes.SHA256(), backend=default_backend())
+            h.update(iv + data)
+            try:
+                h.verify(mac)
+            except Exception:
+                return None
+        elif enc_type == 0:
+            if len(parts) == 2:
+                iv_b64, data_b64 = parts
+            elif len(parts) == 3:
+                _key_id, iv_b64, data_b64 = parts
+            else:
+                return None
+            try:
+                iv = base64.b64decode(iv_b64)
+                data = base64.b64decode(data_b64)
+            except Exception:
+                return None
+        else:
+            return None
+
+        try:
+            cipher = Cipher(algorithms.AES(self._enc_key), modes.CBC(iv), backend=default_backend())
+            decryptor = cipher.decryptor()
+            decrypted = decryptor.update(data) + decryptor.finalize()
+        except Exception:
+            return None
+
+        if not decrypted:
+            return b""
+        pad_len = decrypted[-1]
+        if pad_len < 1 or pad_len > 16 or pad_len > len(decrypted):
+            return None
+        if decrypted[-pad_len:] != bytes([pad_len]) * pad_len:
+            return None
+        return decrypted[:-pad_len]
+
     def _decrypt_cipher_string(self, encrypted: str) -> str:
-        """Decrypt a Bitwarden encrypted string (version 2 format)."""
+        """Decrypt a Bitwarden cipher string (type 2: AesCbc256_HmacSha256_B64; type 0: AesCbc256_B64)."""
         if not encrypted:
             return ""
-
-        if not encrypted.startswith("2.") or self._enc_key is None or self._mac_key is None:
+        if self._enc_key is None:
             return encrypted
-
-        rest = encrypted[2:]
-        parts = rest.split("|")
-        if len(parts) != 4:
-            return encrypted
-
-        _key_id, iv_b64, data_b64, mac_b64 = parts
-
         try:
-            iv = base64.b64decode(iv_b64)
-            data = base64.b64decode(data_b64)
-            mac = base64.b64decode(mac_b64)
+            enc_type_s, _rest = encrypted.split(".", 1)
+            enc_type = int(enc_type_s)
         except Exception:
+            return encrypted
+        if enc_type not in (0, 2):
+            return f"[unsupported enc type {enc_type}]"
+        raw = self._decrypt_to_bytes(encrypted)
+        if raw is None:
+            # Keep raw encrypted only when keys missing; otherwise signal failure.
+            if not encrypted.startswith(("0.", "2.")):
+                return encrypted
             return "[decryption error]"
-
-        # Verify MAC: HMAC-SHA256(mac_key, iv || data)
-        h = crypto_hmac.HMAC(self._mac_key, hashes.SHA256(), backend=default_backend())
-        h.update(iv + data)
         try:
-            h.verify(mac)
-        except Exception:
-            return "[MAC verification failed]"
-
-        # Decrypt AES-256-CBC
-        cipher = Cipher(algorithms.AES(self._enc_key), modes.CBC(iv), backend=default_backend())
-        decryptor = cipher.decryptor()
-        decrypted = decryptor.update(data) + decryptor.finalize()
-
-        # Remove PKCS7 padding
-        if len(decrypted) == 0:
-            return ""
-        pad_len = decrypted[-1]
-        if pad_len > 16 or pad_len == 0:
-            return "[invalid padding]"
-        decrypted = decrypted[:-pad_len]
-
-        try:
-            return decrypted.decode("utf-8")
+            return raw.decode("utf-8")
         except UnicodeDecodeError:
             return "[decryption error]"
 
@@ -483,6 +522,25 @@ class Plugin:
                 decky.logger.error(f"get_vault: network error: {e}")
                 self._access_token = None
                 return {"success": False, "error": f"Cannot reach server: {e}"}
+
+            # If sync provides a protected symmetric key, decrypt it with the stretched master key.
+            try:
+                profile = sync_data.get("profile") or {}
+                protected_key = profile.get("key")
+                if protected_key and isinstance(protected_key, str):
+                    stretched_enc, stretched_mac = self._enc_key, self._mac_key
+                    sym = self._decrypt_to_bytes(protected_key)
+                    if sym and len(sym) == 64:
+                        self._enc_key, self._mac_key = sym[:32], sym[32:]
+                        decky.logger.info("get_vault: using decrypted profile symmetric key")
+                    elif sym and len(sym) == 32:
+                        # older/alternate form; keep stretched mac
+                        self._enc_key = sym
+                        decky.logger.info("get_vault: using decrypted 32-byte profile key")
+                    else:
+                        self._enc_key, self._mac_key = stretched_enc, stretched_mac
+            except Exception as e:
+                decky.logger.warning(f"get_vault: could not decrypt profile key: {e}")
 
             # Some server versions omit ciphers from /api/sync; fall back to /api/ciphers.
             ciphers = sync_data.get("ciphers") or []
