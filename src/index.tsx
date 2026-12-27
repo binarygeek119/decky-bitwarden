@@ -739,6 +739,7 @@ function SecurityPanel({
   const [firstPin, setFirstPin] = useState("");
   const [msg, setMsg] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmDisableFp, setConfirmDisableFp] = useState(false);
 
   const refresh = async () => {
     try { setSettings(await getSecuritySettings()); } catch (e) { console.error(e); }
@@ -771,8 +772,10 @@ function SecurityPanel({
 
   const toggleFingerprint = async () => {
     if (!settings) return;
+    if (settings.fingerprint_enabled && !confirmDisableFp) { setConfirmDisableFp(true); return; }
     const r = await setFingerprintEnabled(!settings.fingerprint_enabled);
     if (!r.success) toaster.toast({ title: "Fingerprint", body: r.error || "Failed" });
+    setConfirmDisableFp(false);
     refresh();
   };
 
@@ -818,7 +821,14 @@ function SecurityPanel({
       {settings?.has_pin && (
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={toggleFingerprint}>
-            {settings?.fingerprint_enabled ? "Disable Fingerprint Unlock" : "Enable Fingerprint Unlock"}
+            {settings?.fingerprint_enabled ? (confirmDisableFp ? "Confirm Disable Fingerprint" : "Disable Fingerprint Unlock") : "Enable Fingerprint Unlock"}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      {settings?.has_pin && settings?.fingerprint_enabled && confirmDisableFp && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => setConfirmDisableFp(false)}>
+            Cancel Disable Fingerprint
           </ButtonItem>
         </PanelSectionRow>
       )}
