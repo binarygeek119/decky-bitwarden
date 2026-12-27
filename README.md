@@ -53,12 +53,21 @@ rsync -av --exclude=node_modules . deck@steamdeck.local:~/homebrew/plugins/decky
 
 Then restart Decky Loader on the Deck.
 
+## Configuration
+
+The plugin stores your credentials in `~/.config/decky-bitwarden/settings.json`. This includes:
+- Server URL (for Vaultwarden or custom Bitwarden instances)
+- Email
+- Master password hash
+- Device identifier
+
 ## Security Notes
 
-- Your master password is stored locally in `~/homebrew/settings/decky-bitwarden/settings.json`
+- Your master password is hashed using PBKDF2-SHA256 before storage
 - All vault decryption happens on-device (no data is sent to third-party servers)
 - The plugin uses Bitwarden's official PBKDF2-SHA256 + AES-256-CBC encryption scheme
 - Only supports PBKDF2 KDF (Argon2 is not yet supported)
+- Settings are stored in `~/.config/decky-bitwarden/` (XDG-compliant location)
 
 ## License
 

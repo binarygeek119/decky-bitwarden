@@ -34,7 +34,9 @@ class Plugin:
     # ── helpers ──────────────────────────────────────────────
 
     def _settings_file(self) -> str:
-        return os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
+        # Store config in ~/.config/decky-bitwarden/
+        config_dir = os.path.join(decky.DECKY_USER_HOME, ".config", "decky-bitwarden")
+        return os.path.join(config_dir, "settings.json")
 
     def _load_settings(self) -> dict:
         try:
@@ -44,7 +46,8 @@ class Plugin:
             return {}
 
     def _save_settings(self, settings: dict) -> None:
-        os.makedirs(decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
+        config_dir = os.path.join(decky.DECKY_USER_HOME, ".config", "decky-bitwarden")
+        os.makedirs(config_dir, exist_ok=True)
         with open(self._settings_file(), "w") as f:
             json.dump(settings, f, indent=2)
 
@@ -470,8 +473,23 @@ class Plugin:
 
     # ── lifecycle ─────────────────────────────────────────────
 
+    async def _migration(self):
+        """Migrate settings from old Decky location to ~/.config/decky-bitwarden/"""
+        old_settings_file = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
+        new_settings_file = self._settings_file()
+
+        if os.path.exists(old_settings_file) and not os.path.exists(new_settings_file):
+            try:
+                os.makedirs(os.path.dirname(new_settings_file), exist_ok=True)
+                shutil.copy2(old_settings_file, new_settings_file)
+                decky.logger.info(f"Migrated settings from {old_settings_file} to {new_settings_file}")
+            except Exception as e:
+                decky.logger.error(f"Failed to migrate settings: {e}")
+
     async def _main(self):
         decky.logger.info("Decky Bitwarden starting")
+        decky.logger.info(f"Config stored in: {self._settings_file()}")
+        await self._migration()
 
     async def _unload(self):
         if self._session and not self._session.closed:
