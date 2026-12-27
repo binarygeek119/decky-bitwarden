@@ -250,6 +250,17 @@ class Plugin:
             decky.logger.error(f"Login: unexpected error: {e}")
             return {"success": False, "error": str(e)}
 
+    async def sync_vault(self) -> dict:
+        """Explicitly sync the vault from the server and return all items."""
+        decky.logger.info("sync_vault: starting explicit vault sync")
+        result = await self.get_vault("")
+        if result["success"]:
+            item_count = len(result.get("items", []))
+            decky.logger.info(f"sync_vault: SUCCESS - {item_count} items")
+        else:
+            decky.logger.error(f"sync_vault: FAILED - {result.get('error')}")
+        return result
+
     async def get_vault(self, search: str = "") -> dict:
         """Return decrypted login items, optionally filtered by search term."""
         if not self._access_token:

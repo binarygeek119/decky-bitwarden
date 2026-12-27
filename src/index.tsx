@@ -27,6 +27,11 @@ const getVault = callable<
   { success: boolean; items?: VaultItem[]; error?: string }
 >("getVault");
 
+const syncVault = callable<
+  [],
+  { success: boolean; items?: VaultItem[]; error?: string }
+>("syncVault");
+
 const checkForUpdate = callable<
   [],
   {
@@ -34,6 +39,7 @@ const checkForUpdate = callable<
     current_version?: string;
     latest_version?: string;
     update_available?: boolean;
+    download_url?: string;
     error?: string;
   }
 >("checkForUpdate");
@@ -159,6 +165,7 @@ function VaultPanel() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<VaultItem | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   const loadVault = async (term: string) => {
     setLoading(true);
@@ -238,10 +245,43 @@ function VaultPanel() {
   }
 
   // ── search / list view ──
+  const handleSync = async () => {
+    setSyncing(true);
+    toaster.toast({ title: "Syncing Vault", body: "Fetching latest data..." });
+    
+    try {
+      const result = await syncVault();
+      if (result.success && result.items) {
+        setItems(result.items);
+        toaster.toast({ 
+          title: "✓ Sync Complete", 
+          body: `Found ${result.items.length} login${result.items.length === 1 ? '' : 's'}` 
+        });
+      } else {
+        toaster.toast({ 
+          title: "Sync Failed", 
+          body: result.error || "Unknown error" 
+        });
+      }
+    } catch (e: unknown) {
+      toaster.toast({ 
+        title: "Sync Failed", 
+        body: e instanceof Error ? e.message : "Unknown error" 
+      });
+    }
+    
+    setSyncing(false);
+  };
+
   return (
     <PanelSection title="Vault">
       <PanelSectionRow>
         <TextField label="Search" value={search} onChange={onSearchChange} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ButtonItem layout="below" onClick={handleSync} disabled={syncing || loading}>
+          {syncing ? "Syncing…" : "🔄 Sync Vault"}
+        </ButtonItem>
       </PanelSectionRow>
       {loading ? (
         <PanelSectionRow>
@@ -287,7 +327,6 @@ function UpdaterPanel() {
     download_url?: string;
   } | null>(null);
   const [error, setError] = useState("");
-  const [testMode, setTestMode] = useState(false);
 
   const handleCheck = async () => {
     setChecking(true);
