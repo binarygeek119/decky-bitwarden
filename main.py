@@ -50,7 +50,8 @@ class Plugin:
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession()
+            timeout = aiohttp.ClientTimeout(total=15, connect=10)
+            self._session = aiohttp.ClientSession(timeout=timeout)
         return self._session
 
     def _derive_keys(self, master_key: bytes) -> None:
@@ -140,27 +141,52 @@ class Plugin:
         master_password = settings.get("master_password", "")
         device_id = settings.get("device_id", str(uuid.uuid4()))
 
-        if not email or not master_password:
+        # Validate settings - if anything looks like an object or is empty, fail early
+        if not email or not isinstance(email, str) or not master_password or not isinstance(master_password, str):
+            decky.logger.error(f"Login: invalid credentials (email={repr(email)}, password_set={bool(master_password)})")
             return {"success": False, "error": "Please configure your credentials first"}
+
+        # Check for [object Object] bug
+        if email == "[object Object]" or master_password == "[object Object]":
+            decky.logger.error("Login: credentials contain [object Object], TextField fix not working")
+            return {"success": False, "error": "Credentials corrupted ([object Object]). Please re-enter."}
+
+        if not server_url or not server_url.startswith("http"):
+            decky.logger.error(f"Login: invalid server URL: {repr(server_url)}")
+            return {"success": False, "error": "Invalid server URL. Please reconfigure."}
+
+        decky.logger.info(f"Login: starting for {email} on {server_url}")
 
         try:
             session = await self._get_session()
 
             # 1. Pre-login: get KDF parameters
-            async with session.post(
-                f"{server_url}/identity/accounts/prelogin",
-                json={"email": email},
-            ) as resp:
-                if resp.status != 200:
-                    return {"success": False, "error": f"Pre-login failed ({resp.status})"}
-                prelogin = await resp.json()
+            decky.logger.info("Login: step 1/4 - prelogin request")
+            try:
+                async with session.post(
+                    f"{server_url}/identity/accounts/prelogin",
+                    json={"email": email},
+                ) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        decky.logger.error(f"Login: prelogin failed ({resp.status}): {body[:200]}")
+                        return {"success": False, "error": f"Pre-login failed ({resp.status})"}
+                    prelogin = await resp.json()
+            except asyncio.TimeoutError:
+                decky.logger.error("Login: prelogin request timed out")
+                return {"success": False, "error": f"Connection timed out. Check server URL: {server_url}"}
+            except Exception as e:
+                decky.logger.error(f"Login: prelogin network error: {e}")
+                return {"success": False, "error": f"Cannot reach {server_url}: {e}"}
 
             kdf_type = prelogin.get("kdf", 0)
             if kdf_type != 0:
-                return {"success": False, "error": "Only PBKDF2-SHA256 is supported (KDF type 0)"}
+                decky.logger.error(f"Login: unsupported KDF type: {kdf_type}")
+                return {"success": False, "error": f"Unsupported KDF type ({kdf_type}). Only PBKDF2-SHA256 is supported."}
 
             iterations = prelogin.get("kdfIterations", 600_000)
             self._kdf_iterations = iterations
+            decky.logger.info(f"Login: step 2/4 - deriving keys (iterations={iterations})")
 
             # 2. Derive master key
             master_key = hashlib.pbkdf2_hmac(
@@ -172,6 +198,7 @@ class Plugin:
             self._derive_keys(master_key)
 
             # 3. Hash the master key for the password grant
+            decky.logger.info("Login: step 3/4 - hashing master key")
             password_hash = base64.b64encode(
                 hashlib.pbkdf2_hmac(
                     "sha256",
@@ -182,30 +209,39 @@ class Plugin:
             ).decode("utf-8")
 
             # 4. OAuth token request
-            async with session.post(
-                f"{server_url}/identity/connect/oauth/token",
-                data={
-                    "grant_type": "password",
-                    "username": email,
-                    "password": password_hash,
-                    "scope": "api offline_access",
-                    "client_id": "desktop",
-                    "deviceType": 21,  # Linux
-                    "deviceName": "decky-bitwarden",
-                    "deviceIdentifier": device_id,
-                },
-            ) as resp:
-                if resp.status != 200:
-                    body = await resp.text()
-                    return {"success": False, "error": f"Login failed ({resp.status}): {body}"}
-                auth = await resp.json()
+            decky.logger.info("Login: step 4/4 - OAuth token request")
+            try:
+                async with session.post(
+                    f"{server_url}/identity/connect/oauth/token",
+                    data={
+                        "grant_type": "password",
+                        "username": email,
+                        "password": password_hash,
+                        "scope": "api offline_access",
+                        "client_id": "desktop",
+                        "deviceType": 21,  # Linux
+                        "deviceName": "decky-bitwarden",
+                        "deviceIdentifier": device_id,
+                    },
+                ) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        decky.logger.error(f"Login: OAuth failed ({resp.status}): {body[:200]}")
+                        return {"success": False, "error": f"Login failed ({resp.status}). Check email and password."}
+                    auth = await resp.json()
+            except asyncio.TimeoutError:
+                decky.logger.error("Login: OAuth request timed out")
+                return {"success": False, "error": "Login timed out. Try again."}
+            except Exception as e:
+                decky.logger.error(f"Login: OAuth network error: {e}")
+                return {"success": False, "error": f"Login request failed: {e}"}
 
             self._access_token = auth["access_token"]
-            decky.logger.info("Decky Bitwarden: logged in successfully")
+            decky.logger.info("Login: SUCCESS")
             return {"success": True}
 
         except Exception as e:
-            decky.logger.error(f"Decky Bitwarden login error: {e}")
+            decky.logger.error(f"Login: unexpected error: {e}")
             return {"success": False, "error": str(e)}
 
     async def get_vault(self, search: str = "") -> dict:
@@ -222,21 +258,30 @@ class Plugin:
             session = await self._get_session()
             headers = {"Authorization": f"Bearer {self._access_token}"}
 
-            async with session.get(f"{server_url}/api/sync", headers=headers) as resp:
-                if resp.status == 401:
-                    decky.logger.info("Token expired, re-logging in")
-                    login_result = await self.login()
-                    if not login_result["success"]:
-                        return login_result
-                    headers = {"Authorization": f"Bearer {self._access_token}"}
-                    async with session.get(f"{server_url}/api/sync", headers=headers) as resp2:
-                        if resp2.status != 200:
-                            return {"success": False, "error": f"Sync failed ({resp2.status})"}
-                        sync_data = await resp2.json()
-                elif resp.status != 200:
-                    return {"success": False, "error": f"Sync failed ({resp.status})"}
-                else:
-                    sync_data = await resp.json()
+            try:
+                async with session.get(f"{server_url}/api/sync", headers=headers) as resp:
+                    if resp.status == 401:
+                        decky.logger.info("get_vault: token expired, re-logging in")
+                        login_result = await self.login()
+                        if not login_result["success"]:
+                            return login_result
+                        headers = {"Authorization": f"Bearer {self._access_token}"}
+                        async with session.get(f"{server_url}/api/sync", headers=headers) as resp2:
+                            if resp2.status != 200:
+                                return {"success": False, "error": f"Sync failed ({resp2.status})"}
+                            sync_data = await resp2.json()
+                    elif resp.status != 200:
+                        return {"success": False, "error": f"Sync failed ({resp.status})"}
+                    else:
+                        sync_data = await resp.json()
+            except asyncio.TimeoutError:
+                decky.logger.error("get_vault: sync request timed out")
+                self._access_token = None
+                return {"success": False, "error": "Vault sync timed out. Please try again."}
+            except Exception as e:
+                decky.logger.error(f"get_vault: network error: {e}")
+                self._access_token = None
+                return {"success": False, "error": f"Cannot reach server: {e}"}
 
             items = []
             search_lower = search.lower() if search else ""
