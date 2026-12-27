@@ -6,7 +6,7 @@ import {
   Spinner,
 } from "@decky/ui";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { FaKey } from "react-icons/fa";
 
 // ── typed wrappers around Python backend methods ────────────
@@ -53,6 +53,29 @@ interface VaultItem {
   favorite: boolean;
 }
 
+// ── bulletproof value extraction from Decky TextField onChange ──
+// Steam's TextField may call onChange with: a string value, a React event,
+// a custom event object, or (value, event) tuple args.
+function extractValue(...args: any[]): string {
+  for (const e of args) {
+    if (e === null || e === undefined) continue;
+    if (typeof e === "string") return e;
+    if (typeof e === "number") return String(e);
+    // Try various event-like shapes
+    const candidates = [
+      e.target?.value,
+      e.currentTarget?.value,
+      e.nativeEvent?.target?.value,
+      e.detail?.value,
+      e.value,
+    ];
+    for (const c of candidates) {
+      if (typeof c === "string") return c;
+    }
+  }
+  return "";
+}
+
 // ── clipboard helper (Steam UI is Chromium-based) ───────────
 async function copyToClipboard(text: string, label: string) {
   try {
@@ -97,16 +120,22 @@ function SettingsPanel({ onLoggedIn }: { onLoggedIn: () => void }) {
     setLoading(false);
   };
 
+  // Use useCallback with extractValue for all onChange handlers
+  // onChange receives (...args) so we spread all arguments to extractValue
+  const onServerUrlChange = useCallback((...args: any[]) => setServerUrl(extractValue(...args)), []);
+  const onEmailChange = useCallback((...args: any[]) => setEmail(extractValue(...args)), []);
+  const onPasswordChange = useCallback((...args: any[]) => setPassword(extractValue(...args)), []);
+
   return (
     <PanelSection title="Login">
       <PanelSectionRow>
-        <TextField label="Server URL" value={serverUrl} onChange={setServerUrl} />
+        <TextField label="Server URL" value={serverUrl} onChange={onServerUrlChange} focusOnMount />
       </PanelSectionRow>
       <PanelSectionRow>
-        <TextField label="Email" value={email} onChange={setEmail} />
+        <TextField label="Email" value={email} onChange={onEmailChange} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <TextField label="Master Password" value={password} onChange={setPassword} password />
+        <TextField label="Master Password" value={password} onChange={onPasswordChange} bIsPassword />
       </PanelSectionRow>
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={handleLogin} disabled={loading}>
@@ -150,6 +179,9 @@ function VaultPanel() {
     setSearch(value);
     loadVault(value);
   };
+
+  // Use useCallback with extractValue for the search onChange
+  const onSearchChange = useCallback((...args: any[]) => handleSearch(extractValue(...args)), []);
 
   // ── detail view ──
   if (selected) {
@@ -209,7 +241,7 @@ function VaultPanel() {
   return (
     <PanelSection title="Vault">
       <PanelSectionRow>
-        <TextField label="Search" value={search} onChange={handleSearch} />
+        <TextField label="Search" value={search} onChange={onSearchChange} />
       </PanelSectionRow>
       {loading ? (
         <PanelSectionRow>
