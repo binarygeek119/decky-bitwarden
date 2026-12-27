@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.6] - 2026-12-27
+
+### Fixed
+- **More reliable session restore/auto-login on plugin reopen** - On every open the UI now calls `isLoggedIn` (which auto-logs in from `settings.json`), and if that fails or isn't available on an older backend, falls back to `getVault("")` which also auto-authenticates from saved settings. Shows "Restoring session / auto-logging in…" until confirmed, so the login screen never flashes.
+- Added backend logging for automatic login attempts from `getVault`.
+
 ## [0.5.5] - 2026-12-27
 
 ### Security

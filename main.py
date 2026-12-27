@@ -428,8 +428,10 @@ class Plugin:
     async def get_vault(self, search: str = "") -> dict:
         """Return decrypted login items, optionally filtered by search term."""
         if not self._access_token:
+            decky.logger.info("get_vault: no active token, auto-logging in from settings")
             result = await self.login()
             if not result["success"]:
+                decky.logger.error(f"get_vault: auto-login failed: {result.get('error')}")
                 return result
 
         server_url = self._server_url()

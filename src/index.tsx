@@ -624,19 +624,35 @@ function Content() {
   const [autoLoginError, setAutoLoginError] = useState("");
 
   useEffect(() => {
-    // Keep the UI logged in across page closes via sessionStorage, and let the
-    // backend restore/auto-login from settings.json if its token was lost.
-    isLoggedIn()
-      .then((result) => {
-        const active = !!result.logged_in || readStoredLogin();
-        setLoggedIn(active);
-        if (active) setStoredLogin(true);
-        if (!active && result.error) {
-          setAutoLoginError(result.error);
+    // Restore session on every plugin open:
+    // 1) ask backend (it auto-logs in from settings.json if no token is held),
+    // 2) fall back to getVault(), which also auto-logs in and works with older backends.
+    const restore = async () => {
+      try {
+        const status = await isLoggedIn();
+        if (status.logged_in) {
+          setStoredLogin(true);
+          setLoggedIn(true);
+          return;
         }
-      })
-      .catch(() => setLoggedIn(readStoredLogin()))
-      .finally(() => setCheckingSession(false));
+        if (status.error) setAutoLoginError(status.error);
+      } catch (e) {
+        console.log("[Decky Bitwarden] isLoggedIn unavailable, trying getVault", e);
+      }
+      try {
+        const vault = await getVault("");
+        if (vault.success) {
+          setStoredLogin(true);
+          setLoggedIn(true);
+          return;
+        }
+        if (vault.error) setAutoLoginError(vault.error);
+      } catch (e) {
+        console.error("[Decky Bitwarden] Session restore failed:", e);
+      }
+      setLoggedIn(false);
+    };
+    restore().finally(() => setCheckingSession(false));
   }, []);
 
   const handleLogout = async () => {
