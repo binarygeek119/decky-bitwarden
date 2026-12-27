@@ -4,6 +4,7 @@ import {
   PanelSectionRow,
   TextField,
   Spinner,
+  Focusable,
 } from "@decky/ui";
 import { callable, definePlugin, toaster } from "@decky/api";
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -38,6 +39,16 @@ const syncVault = callable<
 >("syncVault");
 
 const getVersion = callable<[], { version: string }>("getVersion");
+
+const getSecuritySettings = callable<
+  [],
+  { has_pin: boolean; fingerprint_enabled: boolean; fingerprint_available: boolean }
+>("getSecuritySettings");
+const setPin = callable<[pin: string], { success: boolean; error?: string }>("setPin");
+const clearPin = callable<[], { success: boolean; error?: string }>("clearPin");
+const verifyPin = callable<[pin: string], { success: boolean; error?: string }>("verifyPin");
+const setFingerprintEnabled = callable<[enabled: boolean], { success: boolean; error?: string }>("setFingerprintEnabled");
+const verifyFingerprint = callable<[], { success: boolean; error?: string }>("verifyFingerprint");
 
 const checkForUpdate = callable<
   [],
@@ -663,6 +674,88 @@ function UpdaterPanel() {
   );
 }
 
+// ── PIN pad ─────────────────────────────────────────────────
+function PinPad({
+  title,
+  message,
+  onSubmit,
+  onCancel,
+  submitLabel = "OK",
+}: {
+  title: string;
+  message?: string;
+  onSubmit: (pin: string) => void;
+  onCancel?: () => void;
+  submitLabel?: string;
+}) {
+  const [pin, setPinValue] = useState("");
+
+  const press = (d: string) => {
+    if (d === "back") setPinValue((p) => p.slice(0, -1));
+    else if (d === "clear") setPinValue("");
+    else if (d === "ok") onSubmit(pin);
+    else if (pin.length < 10) setPinValue((p) => p + d);
+  };
+
+  const keyStyle: any = {
+    padding: "10px 0",
+    margin: 4,
+    minWidth: 56,
+    textAlign: "center",
+    background: "#2a2f36",
+    borderRadius: 4,
+    fontSize: 18,
+  };
+  const rowStyle: any = { display: "flex", justifyContent: "center" };
+  const keys = [
+    ["1", "2", "3"],
+    ["4", "5", "6"],
+    ["7", "8", "9"],
+    ["clear", "0", "ok"],
+  ];
+  const label = (k: string) => (k === "back" ? "⌫" : k === "clear" ? "C" : k === "ok" ? submitLabel : k);
+
+  return (
+    <PanelSection title={title}>
+      {message && (
+        <PanelSectionRow>
+          <div style={{ fontSize: 12, opacity: 0.8 }}>{message}</div>
+        </PanelSectionRow>
+      )}
+      <PanelSectionRow>
+        <div style={{ textAlign: "center", fontSize: 24, letterSpacing: 6, minHeight: 32 }}>
+          {pin.length ? "•".repeat(pin.length) : "----"}
+        </div>
+      </PanelSectionRow>
+      {keys.map((row, i) => (
+        <PanelSectionRow key={i}>
+          <Focusable style={rowStyle} flow-children="row">
+            {row.map((k) => (
+              <Focusable
+                key={k}
+                style={keyStyle}
+                onActivate={() => press(k)}
+                onClick={() => press(k)}
+                // @ts-ignore
+                focusable={true}
+              >
+                {label(k)}
+              </Focusable>
+            ))}
+          </Focusable>
+        </PanelSectionRow>
+      ))}
+      {onCancel && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={onCancel}>
+            Cancel
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+    </PanelSection>
+  );
+}
+
 // ── root component ───────────────────────────────────────────
 const SESSION_KEY = "decky-bitwarden-logged-in";
 
@@ -683,21 +776,137 @@ const setStoredLogin = (value: boolean) => {
   }
 };
 
+function SecurityPanel({
+  onLockNow,
+}: {
+  onLockNow: () => void;
+}) {
+  const [settings, setSettings] = useState<{has_pin:boolean; fingerprint_enabled:boolean; fingerprint_available:boolean} | null>(null);
+  const [mode, setMode] = useState<"idle"|"set1"|"set2"|"fp">("idle");
+  const [firstPin, setFirstPin] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const refresh = async () => {
+    try { setSettings(await getSecuritySettings()); } catch (e) { console.error(e); }
+  };
+  useEffect(() => { refresh(); }, []);
+
+  const startSetPin = () => { setFirstPin(""); setMsg("Enter a new PIN (4-10 digits)."); setMode("set1"); };
+  const onPinEntry = async (pin: string) => {
+    if (mode === "set1") {
+      if (!/^\d{4,10}$/.test(pin)) { setMsg("PIN must be 4-10 digits."); return; }
+      setFirstPin(pin);
+      setMsg("Enter PIN again to confirm.");
+      setMode("set2");
+      return;
+    }
+    if (mode === "set2") {
+      if (pin !== firstPin) { setMsg("PINs did not match. Try again."); setMode("set1"); setFirstPin(""); return; }
+      const r = await setPin(pin);
+      if (r.success) { toaster.toast({ title: "PIN Set", body: "Vault PIN saved." }); setMode("idle"); setMsg(""); refresh(); }
+      else { setMsg(r.error || "Failed to set PIN"); setMode("idle"); }
+    }
+  };
+
+  const doClearPin = async () => {
+    await clearPin();
+    toaster.toast({ title: "PIN Cleared", body: "Vault PIN removed." });
+    setMsg(""); setMode("idle"); refresh();
+  };
+
+  const toggleFingerprint = async () => {
+    if (!settings) return;
+    const r = await setFingerprintEnabled(!settings.fingerprint_enabled);
+    if (!r.success) toaster.toast({ title: "Fingerprint", body: r.error || "Failed" });
+    refresh();
+  };
+
+  const testFingerprint = async () => {
+    setMode("fp");
+    setMsg("Place your finger on the sensor...");
+    const r = await verifyFingerprint();
+    if (r.success) { toaster.toast({ title: "Fingerprint", body: "Fingerprint verified." }); onLockNow(); }
+    else { setMsg(r.error || "Fingerprint not recognized."); }
+    setMode("idle");
+  };
+
+  if (mode === "set1" || mode === "set2") {
+    return <PinPad title="Set Vault PIN" message={msg} onSubmit={onPinEntry} onCancel={() => { setMode("idle"); setMsg(""); }} submitLabel={mode === "set1" ? "Next" : "Save"} />;
+  }
+
+  return (
+    <PanelSection title="Security">
+      <PanelSectionRow>
+        <div style={{ fontSize: 12, opacity: 0.8 }}>
+          PIN: {settings?.has_pin ? "Set" : "Not set"} {settings?.fingerprint_enabled ? " | Fingerprint unlock: On" : ""}
+        </div>
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ButtonItem layout="below" onClick={startSetPin}>
+          {settings?.has_pin ? "Change PIN" : "Set PIN"}
+        </ButtonItem>
+      </PanelSectionRow>
+      {settings?.has_pin && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={doClearPin}>
+            Clear PIN
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      {settings?.has_pin && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={toggleFingerprint}>
+            {settings?.fingerprint_enabled ? "Disable Fingerprint Unlock" : "Enable Fingerprint Unlock"}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      {settings?.has_pin && settings?.fingerprint_enabled && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={testFingerprint}>
+            {mode === "fp" ? "Waiting for fingerprint..." : "Use Fingerprint"}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      {msg && (
+        <PanelSectionRow>
+          <div style={{ fontSize: 12, color: "#ffcc66" }}>{msg}</div>
+        </PanelSectionRow>
+      )}
+      <PanelSectionRow>
+        <div style={{ fontSize: 11, opacity: 0.6 }}>
+          Author: binarygeek119
+        </div>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+}
+
 function Content() {
-  const [loggedIn, setLoggedIn] = useState(readStoredLogin());
-  const [checkingSession, setCheckingSession] = useState(!readStoredLogin());
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
   const [autoLoginError, setAutoLoginError] = useState("");
+  const [security, setSecurity] = useState<{has_pin:boolean; fingerprint_enabled:boolean; fingerprint_available:boolean} | null>(null);
+  const [locked, setLocked] = useState(false);
+  const [lockMsg, setLockMsg] = useState("");
+
+  const refreshSecurity = async () => {
+    try {
+      const s = await getSecuritySettings();
+      setSecurity(s);
+      if (s.has_pin) setLocked(true);
+      return s;
+    } catch { return null; }
+  };
 
   useEffect(() => {
-    // Restore session on every plugin open:
-    // 1) ask backend (it auto-logs in from settings.json if no token is held),
-    // 2) fall back to getVault(), which also auto-logs in and works with older backends.
     const restore = async () => {
+      const sec = await refreshSecurity();
       try {
         const status = await isLoggedIn();
         if (status.logged_in) {
           setStoredLogin(true);
           setLoggedIn(true);
+          if (sec?.has_pin) setLocked(true);
           return;
         }
         if (status.error) setAutoLoginError(status.error);
@@ -709,6 +918,7 @@ function Content() {
         if (vault.success) {
           setStoredLogin(true);
           setLoggedIn(true);
+          if (sec?.has_pin) setLocked(true);
           return;
         }
         if (vault.error) setAutoLoginError(vault.error);
@@ -721,13 +931,23 @@ function Content() {
   }, []);
 
   const handleLogout = async () => {
-    try {
-      await logout();
-    } catch (e) {
-      console.error("[Decky Bitwarden] Logout error:", e);
-    }
+    try { await logout(); } catch (e) { console.error("[Decky Bitwarden] Logout error:", e); }
     setStoredLogin(false);
     setLoggedIn(false);
+    setLocked(false);
+  };
+
+  const onPinUnlock = async (pin: string) => {
+    const r = await verifyPin(pin);
+    if (r.success) { setLocked(false); setLockMsg(""); }
+    else setLockMsg(r.error || "Incorrect PIN");
+  };
+
+  const onFingerprintUnlock = async () => {
+    setLockMsg("Place your finger on the sensor...");
+    const r = await verifyFingerprint();
+    if (r.success) { setLocked(false); setLockMsg(""); }
+    else setLockMsg(r.error || "Fingerprint not recognized.");
   };
 
   if (checkingSession) {
@@ -740,21 +960,48 @@ function Content() {
     );
   }
 
+  if (loggedIn && locked && security?.has_pin) {
+    return (
+      <>
+        <PinPad title="Vault Locked" message={lockMsg || "Enter PIN to unlock vault."} onSubmit={onPinUnlock} submitLabel="Unlock" />
+        {security?.fingerprint_enabled && (
+          <PanelSection title="Fingerprint">
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={onFingerprintUnlock}>Use Fingerprint</ButtonItem>
+            </PanelSectionRow>
+          </PanelSection>
+        )}
+      </>
+    );
+  }
+
   return (
     <>
+      <PanelSection title="About">
+        <PanelSectionRow>
+          <div style={{ fontSize: 12, opacity: 0.8 }}>Decky Bitwarden by binarygeek119</div>
+        </PanelSectionRow>
+      </PanelSection>
       <UpdaterPanel />
       {!loggedIn ? (
         <SettingsPanel
           onLoggedIn={() => {
             setStoredLogin(true);
             setLoggedIn(true);
+            refreshSecurity().then((s)=>{ if (s?.has_pin) setLocked(true); });
           }}
           initialError={autoLoginError}
         />
       ) : (
         <>
           <VaultPanel />
+          <SecurityPanel onLockNow={() => { if (security?.has_pin) setLocked(true); refreshSecurity(); }} />
           <PanelSection title="Session">
+            {security?.has_pin && (
+              <PanelSectionRow>
+                <ButtonItem layout="below" onClick={() => setLocked(true)}>Lock Vault</ButtonItem>
+              </PanelSectionRow>
+            )}
             <PanelSectionRow>
               <ButtonItem layout="below" onClick={handleLogout}>
                 Logout

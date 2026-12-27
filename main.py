@@ -968,6 +968,24 @@ class Plugin:
     async def testUpdateFlow(self) -> dict:
         return await self.test_update_flow()
 
+    async def getSecuritySettings(self) -> dict:
+        return await self.get_security_settings()
+
+    async def setPin(self, pin: str) -> dict:
+        return await self.set_pin(pin)
+
+    async def clearPin(self) -> dict:
+        return await self.clear_pin()
+
+    async def verifyPin(self, pin: str) -> dict:
+        return await self.verify_pin(pin)
+
+    async def setFingerprintEnabled(self, enabled: bool) -> dict:
+        return await self.set_fingerprint_enabled(enabled)
+
+    async def verifyFingerprint(self) -> dict:
+        return await self.verify_fingerprint()
+
     # ── session state ─────────────────────────────────────────
 
     def _has_saved_credentials(self) -> bool:
@@ -1011,6 +1029,78 @@ class Plugin:
         self._logged_out = True
         decky.logger.info("Logout: cleared active session")
         return {"success": True}
+
+    # ── security (PIN / fingerprint) ─────────────────────────
+
+    async def get_security_settings(self) -> dict:
+        s = self._load_settings()
+        return {
+            "has_pin": bool(s.get("pin_hash")),
+            "fingerprint_enabled": bool(s.get("fingerprint_enabled")),
+            "fingerprint_available": bool(shutil.which("fprintd-verify")),
+        }
+
+    async def set_pin(self, pin: str) -> dict:
+        pin = (pin or "").strip()
+        if not pin.isdigit() or len(pin) < 4 or len(pin) > 10:
+            return {"success": False, "error": "PIN must be 4-10 digits"}
+        s = self._load_settings()
+        s["pin_hash"] = hash_password(pin)
+        self._save_settings(s)
+        decky.logger.info("PIN set")
+        return {"success": True}
+
+    async def clear_pin(self) -> dict:
+        s = self._load_settings()
+        s.pop("pin_hash", None)
+        s["fingerprint_enabled"] = False
+        self._save_settings(s)
+        decky.logger.info("PIN cleared")
+        return {"success": True}
+
+    async def verify_pin(self, pin: str) -> dict:
+        s = self._load_settings()
+        h = s.get("pin_hash")
+        if not h:
+            return {"success": True}
+        ok = verify_password_hash((pin or "").strip(), h)
+        return {"success": ok, "error": None if ok else "Incorrect PIN"}
+
+    async def set_fingerprint_enabled(self, enabled: bool) -> dict:
+        s = self._load_settings()
+        if enabled and not s.get("pin_hash"):
+            return {"success": False, "error": "Set a PIN first"}
+        if enabled and not shutil.which("fprintd-verify"):
+            return {"success": False, "error": "Fingerprint verification (fprintd) not available on this device"}
+        s["fingerprint_enabled"] = bool(enabled)
+        self._save_settings(s)
+        return {"success": True}
+
+    async def verify_fingerprint(self) -> dict:
+        """Best-effort fingerprint verification via fprintd-verify."""
+        if not shutil.which("fprintd-verify"):
+            return {"success": False, "error": "Fingerprint verification (fprintd) not available on this device"}
+        user = os.environ.get("USER") or os.environ.get("LOGNAME") or "deck"
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "fprintd-verify", user,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            try:
+                out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.communicate()
+                return {"success": False, "error": "Fingerprint verification timed out"}
+            text = (out or b"").decode(errors="ignore").lower()
+            if proc.returncode == 0 or "verify-match" in text:
+                return {"success": True}
+            if "no devices available" in text or "no enrolled fingers" in text:
+                return {"success": False, "error": "No fingerprint device/enrollment found"}
+            return {"success": False, "error": "Fingerprint not recognized"}
+        except Exception as e:
+            return {"success": False, "error": f"Fingerprint error: {e}"}
 
     # ── lifecycle ─────────────────────────────────────────────
 

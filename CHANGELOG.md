@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.15] - 2026-12-27
+
+### Added
+- **Vault PIN lock** - Set/change/clear a PIN (4-10 digits) in the Security panel. When a PIN is set, the vault locks on open and requires PIN entry (controller-friendly keypad).
+- **Fingerprint unlock (best-effort)** - Optional fingerprint unlock toggle (requires PIN). Uses `fprintd-verify` when available; shows clear errors when unavailable/not enrolled.
+- **Author shown on plugin page** - "Decky Bitwarden by binarygeek119".
+
 ## [0.5.14] - 2026-12-27
 
 ### Fixed
