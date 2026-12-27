@@ -127,6 +127,7 @@ class Plugin:
         if "device_id" not in settings:
             settings["device_id"] = str(uuid.uuid4())
         self._save_settings(settings)
+        decky.logger.info(f"Config saved to: {self._settings_file()}")
         return {"success": True}
 
     async def get_config(self) -> dict:
@@ -143,6 +144,8 @@ class Plugin:
         email = settings.get("email", "")
         master_password = settings.get("master_password", "")
         device_id = settings.get("device_id", str(uuid.uuid4()))
+
+        decky.logger.info(f"Login: using config from {self._settings_file()}")
 
         # Validate settings - if anything looks like an object or is empty, fail early
         if not email or not isinstance(email, str) or not master_password or not isinstance(master_password, str):
