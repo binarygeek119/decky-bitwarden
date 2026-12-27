@@ -945,12 +945,21 @@ function Content() {
     else setLockMsg(r.error || "Incorrect PIN");
   };
 
+  const fpTriedRef = useRef(false);
   const onFingerprintUnlock = async () => {
     setLockMsg("Place your finger on the sensor...");
     const r = await verifyFingerprint();
-    if (r.success) { setLocked(false); setLockMsg(""); }
+    if (r.success) { setLocked(false); setLockMsg(""); fpTriedRef.current = false; }
     else setLockMsg(r.error || "Fingerprint not recognized.");
   };
+
+  useEffect(() => {
+    if (loggedIn && locked && security?.fingerprint_enabled && !fpTriedRef.current) {
+      fpTriedRef.current = true;
+      void onFingerprintUnlock();
+    }
+    if (!locked) fpTriedRef.current = false;
+  }, [loggedIn, locked, security?.fingerprint_enabled]);
 
   if (checkingSession) {
     return (
