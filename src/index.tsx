@@ -32,6 +32,8 @@ const syncVault = callable<
   { success: boolean; items?: VaultItem[]; error?: string }
 >("syncVault");
 
+const getVersion = callable<[], { version: string }>("getVersion");
+
 const checkForUpdate = callable<
   [],
   {
@@ -383,6 +385,13 @@ function UpdaterPanel() {
     download_url?: string;
   } | null>(null);
   const [error, setError] = useState("");
+  const [installedVersion, setInstalledVersion] = useState("unknown");
+
+  useEffect(() => {
+    getVersion()
+      .then((v) => setInstalledVersion(v.version || "unknown"))
+      .catch(() => {});
+  }, []);
 
   const handleCheck = async () => {
     setChecking(true);
@@ -516,7 +525,7 @@ function UpdaterPanel() {
     <PanelSection title="Updates">
       <PanelSectionRow>
         <div style={{ fontSize: 11, opacity: 0.7, marginBottom: 8 }}>
-          Current version: v{updateInfo?.current_version || "unknown"}
+          Current version: v{updateInfo?.current_version || installedVersion}
         </div>
       </PanelSectionRow>
       <PanelSectionRow>

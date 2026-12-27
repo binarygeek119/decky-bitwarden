@@ -422,6 +422,10 @@ class Plugin:
         except Exception:
             return "0.0.0"
 
+    async def get_version(self) -> dict:
+        """Return the currently installed plugin version."""
+        return {"version": self._get_current_version()}
+
     async def check_for_update(self) -> dict:
         """Check GitHub releases for a newer version."""
         try:
@@ -429,11 +433,15 @@ class Plugin:
             async with self._request(
                 "GET",
                 "https://api.github.com/repos/binarygeek119/deck-bitwarden/releases/latest",
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "decky-bitwarden-updater",
+                },
             ) as resp:
                 if resp.status != 200:
-                    error_text = await resp.text()
+                    error_text = (await resp.text())[:200]
                     decky.logger.error(f"GitHub API error ({resp.status}): {error_text}")
-                    return {"success": False, "error": f"GitHub API error ({resp.status})"}
+                    return {"success": False, "error": f"GitHub API error ({resp.status}): {error_text}"}
                 release = await resp.json()
 
             latest_tag = release.get("tag_name", "").lstrip("v")
@@ -466,7 +474,7 @@ class Plugin:
             }
         except Exception as e:
             decky.logger.error(f"Decky Bitwarden update check error: {e}", exc_info=True)
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": f"{type(e).__name__}: {e}"}
 
     async def perform_update(self) -> dict:
         """Download and install the latest release."""
