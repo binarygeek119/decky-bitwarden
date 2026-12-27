@@ -1,24 +1,22 @@
-## What's New in v0.4.2
+## What's New in v0.4.4
 
-### 🔒 Password Censoring
-Added security improvement to censor the master password in all log output:
-- Added `censor_password()` helper function that masks passwords in logs
-- Passwords are shown as `pass****word` format (first/last 4 characters visible)
-- Prevents accidental exposure of master password in log files
+### 🔧 Critical Installation Fix
+- **Fixed zip file structure** - Added root directory `decky-bitwarden/` as required by Decky Loader
+- Plugin now installs correctly on Steam Deck via manual installation
+- All previous fixes from v0.4.1-v0.4.3 are included
 
-### Security Improvements
-- Master password is now censored in all logging statements
-- Enhanced security for sensitive credential handling
+### Installation Instructions
+1. Download `decky-bitwarden-0.4.4.zip` from the assets below
+2. Extract the zip file to `/home/deck/homebrew/plugins/`
+3. Restart Decky Loader or reboot your Steam Deck
+4. The plugin should now appear in the Decky menu
 
-### Installation
-1. Download `decky-bitwarden-0.4.2.zip` below
-2. Extract to `/home/deck/homebrew/plugins/decky-bitwarden/`
-3. Restart Decky Loader
+### Previous Fixes Included
+- ✅ Settings saved before login (v0.4.1)
+- ✅ Master password censoring in logs (v0.4.2)
+- ✅ Missing asyncio import fixed (v0.4.3)
+- ✅ Update button always visible (v0.4.0)
+- ✅ Test Update Flow button (v0.3.0)
 
-### Self-Updater
-If you already have v0.4.1 installed, you can use the built-in updater:
-1. Open the plugin
-2. Click "Check for Updates"
-3. Click "Install Update" if available
-
-Full changelog: https://github.com/binarygeek119/deck-bitwarden/blob/main/CHANGELOG.md
+### Full Changelog
+See [CHANGELOG.md](https://github.com/binarygeek119/deck-bitwarden/blob/main/CHANGELOG.md) for complete version history.

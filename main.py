@@ -148,7 +148,7 @@ class Plugin:
         return {
             "server_url": settings.get("server_url", "https://vault.bitwarden.com"),
             "email": settings.get("email", ""),
-            "has_password": bool(settings.get("master_password")),
+            "password": settings.get("master_password", ""),
         }
 
     async def login(self) -> dict:

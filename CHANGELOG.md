@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] - 2026-12-27
+
+### Fixed
+- **Auto-reload saved config on login screen** - When opening the plugin without being logged in, saved credentials (server URL, email, password) now automatically load into the form fields
+- Added config loading state to prevent login button from being clicked before config is loaded
+- Backend `get_config` now returns the saved password so it can be pre-filled in the login form
+
 ## [0.4.4] - 2026-12-27
 
 ### Fixed

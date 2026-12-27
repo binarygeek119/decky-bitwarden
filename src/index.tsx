@@ -17,7 +17,7 @@ const configure = callable<
 
 const getConfig = callable<
   [],
-  { server_url: string; email: string; has_password: boolean }
+  { server_url: string; email: string; password: string }
 >("getConfig");
 
 const login = callable<[], { success: boolean; error?: string }>("login");
@@ -115,13 +115,26 @@ function SettingsPanel({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [configLoading, setConfigLoading] = useState(true);
+
+  const loadConfig = async () => {
+    setConfigLoading(true);
+    try {
+      console.log("[Decky Bitwarden] Loading saved config...");
+      const config = await getConfig();
+      console.log("[Decky Bitwarden] Config loaded:", config);
+      setServerUrl(config.server_url || "https://vault.bitwarden.com");
+      setEmail(config.email || "");
+      setPassword(config.password || "");
+    } catch (e) {
+      console.error("[Decky Bitwarden] Failed to load config:", e);
+    } finally {
+      setConfigLoading(false);
+    }
+  };
 
   useEffect(() => {
-    (async () => {
-      const config = await getConfig();
-      setServerUrl(config.server_url);
-      setEmail(config.email);
-    })();
+    loadConfig();
   }, []);
 
   const handleLogin = async () => {
@@ -187,8 +200,8 @@ function SettingsPanel({ onLoggedIn }: { onLoggedIn: () => void }) {
         <TextField label="Master Password" value={password} onChange={onPasswordChange} bIsPassword />
       </PanelSectionRow>
       <PanelSectionRow>
-        <ButtonItem layout="below" onClick={handleLogin} disabled={loading}>
-          {loading ? "Logging in…" : "Login"}
+        <ButtonItem layout="below" onClick={handleLogin} disabled={loading || configLoading}>
+          {loading ? "Logging in…" : configLoading ? "Loading saved config…" : "Login"}
         </ButtonItem>
       </PanelSectionRow>
       {error && (
