@@ -738,6 +738,7 @@ function SecurityPanel({
   const [mode, setMode] = useState<"idle"|"set1"|"set2"|"fp">("idle");
   const [firstPin, setFirstPin] = useState("");
   const [msg, setMsg] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const refresh = async () => {
     try { setSettings(await getSecuritySettings()); } catch (e) { console.error(e); }
@@ -762,9 +763,10 @@ function SecurityPanel({
   };
 
   const doClearPin = async () => {
+    if (!confirmClear) { setConfirmClear(true); return; }
     await clearPin();
     toaster.toast({ title: "PIN Cleared", body: "Vault PIN removed." });
-    setMsg(""); setMode("idle"); refresh();
+    setMsg(""); setMode("idle"); setConfirmClear(false); refresh();
   };
 
   const toggleFingerprint = async () => {
@@ -802,7 +804,14 @@ function SecurityPanel({
       {settings?.has_pin && (
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={doClearPin}>
-            Clear PIN
+            {confirmClear ? "Confirm Clear PIN" : "Clear PIN"}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      {settings?.has_pin && confirmClear && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => setConfirmClear(false)}>
+            Cancel Clear PIN
           </ButtonItem>
         </PanelSectionRow>
       )}
