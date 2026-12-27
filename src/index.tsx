@@ -12,7 +12,7 @@ import { FaKey } from "react-icons/fa";
 // ── typed wrappers around Python backend methods ────────────
 const configure = callable<
   [server_url: string, email: string, master_password: string],
-  { success: boolean }
+  { success: boolean; message?: string; error?: string }
 >("configure");
 
 const getConfig = callable<
@@ -128,16 +128,43 @@ function SettingsPanel({ onLoggedIn }: { onLoggedIn: () => void }) {
     setLoading(true);
     setError("");
     try {
-      await configure(serverUrl, email, password);
+      // Step 1: Save settings first
+      const saveResult = await configure(serverUrl, email, password);
+      if (!saveResult.success) {
+        setError(saveResult.error || "Failed to save settings");
+        toaster.toast({
+          title: "Settings Save Failed",
+          body: saveResult.error || "Could not save settings to disk"
+        });
+        setLoading(false);
+        return;
+      }
+      
+      // Settings saved successfully
+      toaster.toast({
+        title: "Settings Saved",
+        body: "Configuration saved to disk"
+      });
+      
+      // Step 2: Attempt login
       const result = await login();
       if (result.success) {
         toaster.toast({ title: "Decky Bitwarden", body: "Logged in!" });
         onLoggedIn();
       } else {
         setError(result.error || "Login failed");
+        toaster.toast({
+          title: "Login Failed",
+          body: result.error || "Invalid credentials or connection error"
+        });
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Login failed");
+      const errorMsg = e instanceof Error ? e.message : "Login failed";
+      setError(errorMsg);
+      toaster.toast({
+        title: "Error",
+        body: errorMsg
+      });
     }
     setLoading(false);
   };

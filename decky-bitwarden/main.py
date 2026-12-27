@@ -120,15 +120,20 @@ class Plugin:
     # ── public API (called from frontend via @decky/api) ─────
 
     async def configure(self, server_url: str, email: str, master_password: str) -> dict:
-        settings = self._load_settings()
-        settings["server_url"] = server_url.rstrip("/")
-        settings["email"] = email
-        settings["master_password"] = master_password
-        if "device_id" not in settings:
-            settings["device_id"] = str(uuid.uuid4())
-        self._save_settings(settings)
-        decky.logger.info(f"Config saved to: {self._settings_file()}")
-        return {"success": True}
+        """Save configuration settings to disk."""
+        try:
+            settings = self._load_settings()
+            settings["server_url"] = server_url.rstrip("/") if server_url else "https://vault.bitwarden.com"
+            settings["email"] = email
+            settings["master_password"] = master_password
+            if "device_id" not in settings:
+                settings["device_id"] = str(uuid.uuid4())
+            self._save_settings(settings)
+            decky.logger.info(f"Settings saved to: {self._settings_file()}")
+            return {"success": True, "message": "Settings saved successfully"}
+        except Exception as e:
+            decky.logger.error(f"Failed to save settings: {e}")
+            return {"success": False, "error": f"Failed to save settings: {str(e)}"}
 
     async def get_config(self) -> dict:
         settings = self._load_settings()
