@@ -49,6 +49,22 @@ const performUpdate = callable<
   { success: boolean; new_version?: string; requires_restart?: boolean; error?: string }
 >("performUpdate");
 
+const testUpdateFlow = callable<
+  [],
+  {
+    success: boolean;
+    message?: string;
+    details?: {
+      current_version: string;
+      latest_version: string;
+      update_available: boolean;
+      download_url?: string;
+    };
+    error?: string;
+    step?: string;
+  }
+>("testUpdateFlow");
+
 // ── types ────────────────────────────────────────────────────
 interface VaultItem {
   id: string;
@@ -412,25 +428,48 @@ function UpdaterPanel() {
     setUpdating(false);
   };
 
-  const handleTestUpdate = () => {
-    console.log("[Decky Bitwarden] Test mode triggered");
-    toaster.toast({
-      title: "Test Update",
-      body: "Simulating update process (this is a test)",
-    });
+  const handleTestUpdate = async () => {
+    console.log("[Decky Bitwarden] Testing update flow...");
+    setChecking(true);
+    setError("");
     
-    // Simulate update info
-    setUpdateInfo({
-      current_version: "0.1.5",
-      latest_version: "0.1.6",
-      update_available: true,
-      download_url: "https://example.com/test.zip",
-    });
+    try {
+      const result = await testUpdateFlow();
+      console.log("[Decky Bitwarden] Test result:", result);
+      
+      if (result.success) {
+        toaster.toast({
+          title: "✓ Test Passed",
+          body: result.message || "Update flow is working correctly",
+        });
+        
+        if (result.details) {
+          setUpdateInfo({
+            current_version: result.details.current_version,
+            latest_version: result.details.latest_version,
+            update_available: result.details.update_available,
+            download_url: result.details.download_url,
+          });
+        }
+      } else {
+        const errorMsg = `Test failed at step '${result.step}': ${result.error}`;
+        setError(errorMsg);
+        toaster.toast({
+          title: "Test Failed",
+          body: errorMsg,
+        });
+      }
+    } catch (e: unknown) {
+      const errorMsg = e instanceof Error ? e.message : "Test failed";
+      setError(errorMsg);
+      console.error("[Decky Bitwarden] Test error:", e);
+      toaster.toast({
+        title: "Test Failed",
+        body: errorMsg,
+      });
+    }
     
-    toaster.toast({
-      title: "Test Info",
-      body: "Showing test update info. Real updates require a newer version on GitHub.",
-    });
+    setChecking(false);
   };
 
   return (
@@ -447,7 +486,7 @@ function UpdaterPanel() {
       </PanelSectionRow>
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={handleTestUpdate} disabled={checking || updating}>
-          Test Update Button
+          {checking ? "Testing…" : "🧪 Test Update Flow"}
         </ButtonItem>
       </PanelSectionRow>
       {updateInfo && (

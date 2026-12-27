@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-27
+
+### Added
+- **Test Update Flow button** to validate the self-updater without installing
+- Backend `test_update_flow()` method that checks for updates and validates download URL
+- Real-time feedback showing which step of the update process is being tested
+- Detailed error messages with step information for debugging
+
+### Changed
+- Enhanced test button from UI simulation to actual backend testing
+- Improved error handling in update flow tests
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

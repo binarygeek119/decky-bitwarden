@@ -485,6 +485,46 @@ class Plugin:
             decky.logger.error(f"Decky Bitwarden update error: {e}")
             return {"success": False, "error": str(e)}
 
+    async def test_update_flow(self) -> dict:
+        """Test the update flow without actually installing."""
+        try:
+            decky.logger.info("Testing update flow...")
+            
+            # Test 1: Check for updates
+            update_info = await self.check_for_update()
+            if not update_info["success"]:
+                return {"success": False, "error": f"Update check failed: {update_info.get('error')}", "step": "check"}
+            
+            decky.logger.info(f"Update check successful: {update_info}")
+            
+            # Test 2: Validate download URL
+            if update_info.get("update_available") and update_info.get("download_url"):
+                download_url = update_info["download_url"]
+                decky.logger.info(f"Testing download URL: {download_url}")
+                
+                # Test if URL is accessible (HEAD request)
+                session = await self._get_session()
+                async with session.head(download_url) as response:
+                    if response.status != 200:
+                        return {"success": False, "error": f"Download URL not accessible (status {response.status})", "step": "download"}
+                
+                decky.logger.info("Download URL is accessible")
+            
+            return {
+                "success": True,
+                "message": "Update flow test passed",
+                "details": {
+                    "current_version": update_info.get("current_version"),
+                    "latest_version": update_info.get("latest_version"),
+                    "update_available": update_info.get("update_available", False),
+                    "download_url": update_info.get("download_url")
+                }
+            }
+        
+        except Exception as e:
+            decky.logger.error(f"Update flow test failed: {e}")
+            return {"success": False, "error": str(e), "step": "unknown"}
+
     # ── lifecycle ─────────────────────────────────────────────
 
     async def _migration(self):
