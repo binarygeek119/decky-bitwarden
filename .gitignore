@@ -55,3 +55,8 @@ cli/*
 cli/decky
 
 .direnv/
+
+# Ignore Python dependencies and built packages
+py_modules/
+*.zip
+decky-bitwarden/
