@@ -22,6 +22,13 @@ from cryptography.hazmat.primitives import hashes, hmac as crypto_hmac
 from cryptography.hazmat.backends import default_backend
 
 
+def censor_password(password: str, show_chars: int = 4) -> str:
+    """Censor a password for safe logging/display. Shows only first/last few chars."""
+    if not password or len(password) <= show_chars * 2:
+        return "****"
+    return password[:show_chars] + "*" * (len(password) - show_chars * 2) + password[-show_chars:]
+
+
 class Plugin:
     def __init__(self):
         self._session: Optional[aiohttp.ClientSession] = None
@@ -166,7 +173,7 @@ class Plugin:
             decky.logger.error(f"Login: invalid server URL: {repr(server_url)}")
             return {"success": False, "error": "Invalid server URL. Please reconfigure."}
 
-        decky.logger.info(f"Login: starting for {email} on {server_url}")
+        decky.logger.info(f"Login: starting for {email} on {server_url} (password: {censor_password(master_password)})")
 
         try:
             session = await self._get_session()
