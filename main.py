@@ -1,0 +1,437 @@
+"""
+Decky Bitwarden - Backend
+Handles Bitwarden / Vaultwarden API authentication, vault sync, and decryption.
+"""
+
+import os
+import json
+import base64
+import hashlib
+import uuid
+import shutil
+import tempfile
+import zipfile
+from typing import Optional
+
+import decky
+
+# These are installed into py_modules/ by the build process
+import aiohttp
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives import hashes, hmac as crypto_hmac
+from cryptography.hazmat.backends import default_backend
+
+
+class Plugin:
+    def __init__(self):
+        self._session: Optional[aiohttp.ClientSession] = None
+        self._access_token: Optional[str] = None
+        self._master_key: Optional[bytes] = None
+        self._enc_key: Optional[bytes] = None
+        self._mac_key: Optional[bytes] = None
+        self._kdf_iterations: int = 600_000
+
+    # ── helpers ──────────────────────────────────────────────
+
+    def _settings_file(self) -> str:
+        return os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
+
+    def _load_settings(self) -> dict:
+        try:
+            with open(self._settings_file(), "r") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def _save_settings(self, settings: dict) -> None:
+        os.makedirs(decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
+        with open(self._settings_file(), "w") as f:
+            json.dump(settings, f, indent=2)
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        return self._session
+
+    def _derive_keys(self, master_key: bytes) -> None:
+        """Split the master key into encKey and macKey via HKDF-Expand."""
+        self._master_key = master_key
+        # HKDF-Expand: T(1) = HMAC-SHA256(PRK, info || 0x01)  (32 bytes)
+        h_enc = crypto_hmac.HMAC(master_key, hashes.SHA256(), backend=default_backend())
+        h_enc.update(b"enc\x01")
+        self._enc_key = h_enc.finalize()
+
+        h_mac = crypto_hmac.HMAC(master_key, hashes.SHA256(), backend=default_backend())
+        h_mac.update(b"mac\x01")
+        self._mac_key = h_mac.finalize()
+
+    def _decrypt_cipher_string(self, encrypted: str) -> str:
+        """Decrypt a Bitwarden encrypted string (version 2 format)."""
+        if not encrypted:
+            return ""
+
+        if not encrypted.startswith("2.") or self._enc_key is None or self._mac_key is None:
+            return encrypted
+
+        rest = encrypted[2:]
+        parts = rest.split("|")
+        if len(parts) != 4:
+            return encrypted
+
+        _key_id, iv_b64, data_b64, mac_b64 = parts
+
+        try:
+            iv = base64.b64decode(iv_b64)
+            data = base64.b64decode(data_b64)
+            mac = base64.b64decode(mac_b64)
+        except Exception:
+            return "[decryption error]"
+
+        # Verify MAC: HMAC-SHA256(mac_key, iv || data)
+        h = crypto_hmac.HMAC(self._mac_key, hashes.SHA256(), backend=default_backend())
+        h.update(iv + data)
+        try:
+            h.verify(mac)
+        except Exception:
+            return "[MAC verification failed]"
+
+        # Decrypt AES-256-CBC
+        cipher = Cipher(algorithms.AES(self._enc_key), modes.CBC(iv), backend=default_backend())
+        decryptor = cipher.decryptor()
+        decrypted = decryptor.update(data) + decryptor.finalize()
+
+        # Remove PKCS7 padding
+        if len(decrypted) == 0:
+            return ""
+        pad_len = decrypted[-1]
+        if pad_len > 16 or pad_len == 0:
+            return "[invalid padding]"
+        decrypted = decrypted[:-pad_len]
+
+        try:
+            return decrypted.decode("utf-8")
+        except UnicodeDecodeError:
+            return "[decryption error]"
+
+    # ── public API (called from frontend via @decky/api) ─────
+
+    async def configure(self, server_url: str, email: str, master_password: str) -> dict:
+        settings = self._load_settings()
+        settings["server_url"] = server_url.rstrip("/")
+        settings["email"] = email
+        settings["master_password"] = master_password
+        if "device_id" not in settings:
+            settings["device_id"] = str(uuid.uuid4())
+        self._save_settings(settings)
+        return {"success": True}
+
+    async def get_config(self) -> dict:
+        settings = self._load_settings()
+        return {
+            "server_url": settings.get("server_url", "https://vault.bitwarden.com"),
+            "email": settings.get("email", ""),
+            "has_password": bool(settings.get("master_password")),
+        }
+
+    async def login(self) -> dict:
+        settings = self._load_settings()
+        server_url = settings.get("server_url", "https://vault.bitwarden.com")
+        email = settings.get("email", "")
+        master_password = settings.get("master_password", "")
+        device_id = settings.get("device_id", str(uuid.uuid4()))
+
+        if not email or not master_password:
+            return {"success": False, "error": "Please configure your credentials first"}
+
+        try:
+            session = await self._get_session()
+
+            # 1. Pre-login: get KDF parameters
+            async with session.post(
+                f"{server_url}/identity/accounts/prelogin",
+                json={"email": email},
+            ) as resp:
+                if resp.status != 200:
+                    return {"success": False, "error": f"Pre-login failed ({resp.status})"}
+                prelogin = await resp.json()
+
+            kdf_type = prelogin.get("kdf", 0)
+            if kdf_type != 0:
+                return {"success": False, "error": "Only PBKDF2-SHA256 is supported (KDF type 0)"}
+
+            iterations = prelogin.get("kdfIterations", 600_000)
+            self._kdf_iterations = iterations
+
+            # 2. Derive master key
+            master_key = hashlib.pbkdf2_hmac(
+                "sha256",
+                master_password.encode("utf-8"),
+                email.lower().encode("utf-8"),
+                iterations,
+            )
+            self._derive_keys(master_key)
+
+            # 3. Hash the master key for the password grant
+            password_hash = base64.b64encode(
+                hashlib.pbkdf2_hmac(
+                    "sha256",
+                    master_key,
+                    master_password.encode("utf-8"),
+                    1,
+                )
+            ).decode("utf-8")
+
+            # 4. OAuth token request
+            async with session.post(
+                f"{server_url}/identity/connect/oauth/token",
+                data={
+                    "grant_type": "password",
+                    "username": email,
+                    "password": password_hash,
+                    "scope": "api offline_access",
+                    "client_id": "desktop",
+                    "deviceType": 21,  # Linux
+                    "deviceName": "decky-bitwarden",
+                    "deviceIdentifier": device_id,
+                },
+            ) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    return {"success": False, "error": f"Login failed ({resp.status}): {body}"}
+                auth = await resp.json()
+
+            self._access_token = auth["access_token"]
+            decky.logger.info("Decky Bitwarden: logged in successfully")
+            return {"success": True}
+
+        except Exception as e:
+            decky.logger.error(f"Decky Bitwarden login error: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def get_vault(self, search: str = "") -> dict:
+        """Return decrypted login items, optionally filtered by search term."""
+        if not self._access_token:
+            result = await self.login()
+            if not result["success"]:
+                return result
+
+        settings = self._load_settings()
+        server_url = settings.get("server_url", "https://vault.bitwarden.com")
+
+        try:
+            session = await self._get_session()
+            headers = {"Authorization": f"Bearer {self._access_token}"}
+
+            async with session.get(f"{server_url}/api/sync", headers=headers) as resp:
+                if resp.status == 401:
+                    decky.logger.info("Token expired, re-logging in")
+                    login_result = await self.login()
+                    if not login_result["success"]:
+                        return login_result
+                    headers = {"Authorization": f"Bearer {self._access_token}"}
+                    async with session.get(f"{server_url}/api/sync", headers=headers) as resp2:
+                        if resp2.status != 200:
+                            return {"success": False, "error": f"Sync failed ({resp2.status})"}
+                        sync_data = await resp2.json()
+                elif resp.status != 200:
+                    return {"success": False, "error": f"Sync failed ({resp.status})"}
+                else:
+                    sync_data = await resp.json()
+
+            items = []
+            search_lower = search.lower() if search else ""
+
+            for cipher in sync_data.get("ciphers", []):
+                # type 1 = login
+                if cipher.get("type") != 1:
+                    continue
+                if cipher.get("deletedDate") is not None:
+                    continue
+
+                name = self._decrypt_cipher_string(cipher.get("name", ""))
+                login_data = cipher.get("login") or {}
+                username = self._decrypt_cipher_string(login_data.get("username", ""))
+                password = self._decrypt_cipher_string(login_data.get("password", ""))
+                uris_raw = login_data.get("uris") or []
+                uris = [self._decrypt_cipher_string(u.get("uri", "")) for u in uris_raw]
+
+                # Apply search filter
+                if search_lower:
+                    haystack = " ".join([name, username] + uris).lower()
+                    if search_lower not in haystack:
+                        continue
+
+                items.append(
+                    {
+                        "id": cipher["id"],
+                        "name": name,
+                        "username": username,
+                        "password": password,
+                        "uris": uris,
+                        "favorite": cipher.get("favorite", False),
+                    }
+                )
+
+            # Sort: favorites first, then alphabetical
+            items.sort(key=lambda i: (not i["favorite"], i["name"].lower()))
+
+            return {"success": True, "items": items}
+
+        except Exception as e:
+            decky.logger.error(f"Decky Bitwarden vault error: {e}")
+            return {"success": False, "error": str(e)}
+
+    # ── updater ───────────────────────────────────────────────
+
+    def _get_current_version(self) -> str:
+        try:
+            with open(os.path.join(decky.DECKY_PLUGIN_DIR, "package.json"), "r") as f:
+                pkg = json.load(f)
+                return pkg.get("version", "0.0.0")
+        except Exception:
+            return "0.0.0"
+
+    async def check_for_update(self) -> dict:
+        """Check GitHub releases for a newer version."""
+        try:
+            session = await self._get_session()
+            async with session.get(
+                "https://api.github.com/repos/binarygeek119/deck-bitwarden/releases/latest"
+            ) as resp:
+                if resp.status != 200:
+                    return {"success": False, "error": f"GitHub API error ({resp.status})"}
+                release = await resp.json()
+
+            latest_tag = release.get("tag_name", "").lstrip("v")
+            current = self._get_current_version()
+
+            if not latest_tag:
+                return {"success": False, "error": "No release found"}
+
+            # Simple version comparison (assumes semver)
+            def parse_version(v: str) -> tuple:
+                return tuple(int(x) for x in v.split("."))
+
+            try:
+                is_newer = parse_version(latest_tag) > parse_version(current)
+            except Exception:
+                is_newer = latest_tag != current
+
+            return {
+                "success": True,
+                "current_version": current,
+                "latest_version": latest_tag,
+                "update_available": is_newer,
+                "download_url": release.get("assets", [{}])[0].get("browser_download_url", ""),
+            }
+        except Exception as e:
+            decky.logger.error(f"Decky Bitwarden update check error: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def perform_update(self) -> dict:
+        """Download and install the latest release."""
+        try:
+            decky.logger.info("Decky Bitwarden: starting update")
+
+            # 1. Get latest release info
+            update_info = await self.check_for_update()
+            if not update_info["success"]:
+                return update_info
+            if not update_info["update_available"]:
+                return {"success": False, "error": "Already up to date"}
+
+            download_url = update_info["download_url"]
+            if not download_url:
+                return {"success": False, "error": "No download URL found"}
+
+            # 2. Download the zip
+            session = await self._get_session()
+            async with session.get(download_url) as resp:
+                if resp.status != 200:
+                    return {"success": False, "error": f"Download failed ({resp.status})"}
+                zip_data = await resp.read()
+
+            # 3. Extract to a temp directory
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                zip_path = os.path.join(tmp_dir, "update.zip")
+                with open(zip_path, "wb") as f:
+                    f.write(zip_data)
+
+                with zipfile.ZipFile(zip_path, "r") as zip_ref:
+                    zip_ref.extractall(tmp_dir)
+
+                # Find the plugin directory inside the zip
+                # It's typically named "decky-bitwarden" or similar
+                plugin_dir_name = None
+                for item in os.listdir(tmp_dir):
+                    item_path = os.path.join(tmp_dir, item)
+                    if os.path.isdir(item_path) and "decky-bitwarden" in item.lower():
+                        plugin_dir_name = item
+                        break
+
+                if not plugin_dir_name:
+                    # Fallback: look for a directory with package.json
+                    for item in os.listdir(tmp_dir):
+                        item_path = os.path.join(tmp_dir, item)
+                        if os.path.isdir(item_path):
+                            pkg_path = os.path.join(item_path, "package.json")
+                            if os.path.exists(pkg_path):
+                                plugin_dir_name = item
+                                break
+
+                if not plugin_dir_name:
+                    return {"success": False, "error": "Could not find plugin directory in zip"}
+
+                extracted_dir = os.path.join(tmp_dir, plugin_dir_name)
+
+                # 4. Copy new files to plugin directory
+                # Preserve settings
+                settings_file = self._settings_file()
+                settings_backup = os.path.join(tmp_dir, "settings_backup.json")
+                if os.path.exists(settings_file):
+                    shutil.copy2(settings_file, settings_backup)
+
+                # Remove old plugin files (but keep the directory)
+                for item in os.listdir(decky.DECKY_PLUGIN_DIR):
+                    item_path = os.path.join(decky.DECKY_PLUGIN_DIR, item)
+                    if os.path.isdir(item_path):
+                        shutil.rmtree(item_path)
+                    elif item != ".keep":
+                        os.remove(item_path)
+
+                # Copy new files
+                for item in os.listdir(extracted_dir):
+                    src = os.path.join(extracted_dir, item)
+                    dst = os.path.join(decky.DECKY_PLUGIN_DIR, item)
+                    if os.path.isdir(src):
+                        shutil.copytree(src, dst)
+                    else:
+                        shutil.copy2(src, dst)
+
+                # Restore settings
+                if os.path.exists(settings_backup):
+                    shutil.copy2(settings_backup, settings_file)
+
+            decky.logger.info(f"Decky Bitwarden: updated to {update_info['latest_version']}")
+            return {
+                "success": True,
+                "new_version": update_info["latest_version"],
+                "requires_restart": True,
+            }
+
+        except Exception as e:
+            decky.logger.error(f"Decky Bitwarden update error: {e}")
+            return {"success": False, "error": str(e)}
+
+    # ── lifecycle ─────────────────────────────────────────────
+
+    async def _main(self):
+        decky.logger.info("Decky Bitwarden starting")
+
+    async def _unload(self):
+        if self._session and not self._session.closed:
+            await self._session.close()
+        decky.logger.info("Decky Bitwarden unloaded")
+
+    async def _uninstall(self):
+        decky.logger.info("Decky Bitwarden uninstalled")
