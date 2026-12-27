@@ -574,50 +574,6 @@ function UpdaterPanel() {
     setUpdating(false);
   };
 
-  const handleTestUpdate = async () => {
-    console.log("[Decky Bitwarden] Testing update flow...");
-    setChecking(true);
-    setError("");
-    
-    try {
-      const result = await testUpdateFlow();
-      console.log("[Decky Bitwarden] Test result:", result);
-      
-      if (result.success) {
-        toaster.toast({
-          title: "✓ Test Passed",
-          body: result.message || "Update flow is working correctly",
-        });
-        
-        if (result.details) {
-          setUpdateInfo({
-            current_version: result.details.current_version,
-            latest_version: result.details.latest_version,
-            update_available: result.details.update_available,
-            download_url: result.details.download_url,
-          });
-        }
-      } else {
-        const errorMsg = `Test failed at step '${result.step}': ${result.error}`;
-        setError(errorMsg);
-        toaster.toast({
-          title: "Test Failed",
-          body: errorMsg,
-        });
-      }
-    } catch (e: unknown) {
-      const errorMsg = e instanceof Error ? e.message : "Test failed";
-      setError(errorMsg);
-      console.error("[Decky Bitwarden] Test error:", e);
-      toaster.toast({
-        title: "Test Failed",
-        body: errorMsg,
-      });
-    }
-    
-    setChecking(false);
-  };
-
   return (
     <PanelSection title="Updates">
       <PanelSectionRow>
@@ -628,11 +584,6 @@ function UpdaterPanel() {
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={handleCheck} disabled={checking || updating}>
           {checking ? "Checking…" : "Check for Updates"}
-        </ButtonItem>
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <ButtonItem layout="below" onClick={handleTestUpdate} disabled={checking || updating}>
-          {checking ? "Testing…" : "🧪 Test Update Flow"}
         </ButtonItem>
       </PanelSectionRow>
       {updateInfo && (
