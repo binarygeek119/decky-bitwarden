@@ -12,7 +12,7 @@ import uuid
 import shutil
 import tempfile
 import zipfile
-import ssl
+from contextlib import asynccontextmanager
 from typing import Optional
 
 import decky
@@ -34,6 +34,7 @@ def censor_password(password: str, show_chars: int = 4) -> str:
 class Plugin:
     def __init__(self):
         self._session: Optional[aiohttp.ClientSession] = None
+        self._insecure_session: bool = False
         self._access_token: Optional[str] = None
         self._master_key: Optional[bytes] = None
         self._enc_key: Optional[bytes] = None
@@ -60,16 +61,35 @@ class Plugin:
         with open(self._settings_file(), "w") as f:
             json.dump(settings, f, indent=2)
 
-    async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
+    async def _get_session(self, insecure: bool = False) -> aiohttp.ClientSession:
+        if (
+            self._session is None
+            or self._session.closed
+            or (insecure and not self._insecure_session)
+        ):
+            if self._session is not None and not self._session.closed:
+                await self._session.close()
             timeout = aiohttp.ClientTimeout(total=15, connect=10)
-            # Create SSL context that doesn't verify certificates (SteamOS compatibility)
-            ssl_context = ssl.create_default_context()
-            ssl_context.check_hostname = False
-            ssl_context.verify_mode = ssl.CERT_NONE
-            connector = aiohttp.TCPConnector(ssl=ssl_context)
+            # Verify certificates by default; fall back to unverified only if SteamOS CA setup fails.
+            connector = aiohttp.TCPConnector(ssl=False) if insecure else aiohttp.TCPConnector()
+            self._insecure_session = insecure
             self._session = aiohttp.ClientSession(timeout=timeout, connector=connector)
         return self._session
+
+    @asynccontextmanager
+    async def _request(self, method: str, url: str, **kwargs):
+        """HTTP request with automatic SSL-verification fallback for SteamOS."""
+        session = await self._get_session()
+        try:
+            async with session.request(method, url, **kwargs) as resp:
+                yield resp
+        except aiohttp.ClientSSLError:
+            decky.logger.warning(
+                f"SSL verification failed for {url}; retrying with verification disabled"
+            )
+            session = await self._get_session(insecure=True)
+            async with session.request(method, url, **kwargs) as resp:
+                yield resp
 
     def _derive_keys(self, master_key: bytes) -> None:
         """Split the master key into encKey and macKey via HKDF-Expand."""
@@ -183,12 +203,11 @@ class Plugin:
         decky.logger.info(f"Login: starting for {email} on {server_url} (password: {censor_password(master_password)})")
 
         try:
-            session = await self._get_session()
-
             # 1. Pre-login: get KDF parameters
             decky.logger.info("Login: step 1/4 - prelogin request")
             try:
-                async with session.post(
+                async with self._request(
+                    "POST",
                     f"{server_url}/identity/accounts/prelogin",
                     json={"email": email},
                 ) as resp:
@@ -236,8 +255,9 @@ class Plugin:
             # 4. OAuth token request
             decky.logger.info("Login: step 4/4 - OAuth token request")
             try:
-                async with session.post(
-                    f"{server_url}/identity/connect/oauth/token",
+                async with self._request(
+                    "POST",
+                    f"{server_url}/identity/connect/token",
                     data={
                         "grant_type": "password",
                         "username": email,
@@ -291,18 +311,17 @@ class Plugin:
         server_url = settings.get("server_url", "https://vault.bitwarden.com")
 
         try:
-            session = await self._get_session()
             headers = {"Authorization": f"Bearer {self._access_token}"}
 
             try:
-                async with session.get(f"{server_url}/api/sync", headers=headers) as resp:
+                async with self._request("GET", f"{server_url}/api/sync", headers=headers) as resp:
                     if resp.status == 401:
                         decky.logger.info("get_vault: token expired, re-logging in")
                         login_result = await self.login()
                         if not login_result["success"]:
                             return login_result
                         headers = {"Authorization": f"Bearer {self._access_token}"}
-                        async with session.get(f"{server_url}/api/sync", headers=headers) as resp2:
+                        async with self._request("GET", f"{server_url}/api/sync", headers=headers) as resp2:
                             if resp2.status != 200:
                                 return {"success": False, "error": f"Sync failed ({resp2.status})"}
                             sync_data = await resp2.json()
@@ -376,9 +395,9 @@ class Plugin:
         """Check GitHub releases for a newer version."""
         try:
             decky.logger.info("Checking for updates...")
-            session = await self._get_session()
-            async with session.get(
-                "https://api.github.com/repos/binarygeek119/deck-bitwarden/releases/latest"
+            async with self._request(
+                "GET",
+                "https://api.github.com/repos/binarygeek119/deck-bitwarden/releases/latest",
             ) as resp:
                 if resp.status != 200:
                     error_text = await resp.text()
@@ -435,8 +454,7 @@ class Plugin:
                 return {"success": False, "error": "No download URL found"}
 
             # 2. Download the zip
-            session = await self._get_session()
-            async with session.get(download_url) as resp:
+            async with self._request("GET", download_url) as resp:
                 if resp.status != 200:
                     return {"success": False, "error": f"Download failed ({resp.status})"}
                 zip_data = await resp.read()
@@ -531,8 +549,7 @@ class Plugin:
                 decky.logger.info(f"Testing download URL: {download_url}")
                 
                 # Test if URL is accessible (HEAD request)
-                session = await self._get_session()
-                async with session.head(download_url) as response:
+                async with self._request("HEAD", download_url) as response:
                     if response.status != 200:
                         return {"success": False, "error": f"Download URL not accessible (status {response.status})", "step": "download"}
                 
