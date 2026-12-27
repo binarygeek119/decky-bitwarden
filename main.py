@@ -274,9 +274,11 @@ class Plugin:
         h_mac.update(b"mac\x01")
         self._mac_key = h_mac.finalize()
 
-    def _decrypt_to_bytes(self, encrypted: str) -> Optional[bytes]:
+    def _decrypt_to_bytes(self, encrypted: str, enc_key: Optional[bytes] = None, mac_key: Optional[bytes] = None) -> Optional[bytes]:
         """Decrypt a Bitwarden cipher string to raw bytes."""
-        if not encrypted or self._enc_key is None:
+        enc_key = self._enc_key if enc_key is None else enc_key
+        mac_key = self._mac_key if mac_key is None else mac_key
+        if not encrypted or enc_key is None:
             return None
         try:
             enc_type_s, rest = encrypted.split(".", 1)
@@ -292,7 +294,7 @@ class Plugin:
                 _key_id, iv_b64, data_b64, mac_b64 = parts
             else:
                 return None
-            if self._mac_key is None:
+            if mac_key is None:
                 return None
             try:
                 iv = base64.b64decode(iv_b64)
@@ -300,7 +302,7 @@ class Plugin:
                 mac = base64.b64decode(mac_b64)
             except Exception:
                 return None
-            h = crypto_hmac.HMAC(self._mac_key, hashes.SHA256(), backend=default_backend())
+            h = crypto_hmac.HMAC(mac_key, hashes.SHA256(), backend=default_backend())
             h.update(iv + data)
             try:
                 h.verify(mac)
@@ -322,7 +324,7 @@ class Plugin:
             return None
 
         try:
-            cipher = Cipher(algorithms.AES(self._enc_key), modes.CBC(iv), backend=default_backend())
+            cipher = Cipher(algorithms.AES(enc_key), modes.CBC(iv), backend=default_backend())
             decryptor = cipher.decryptor()
             decrypted = decryptor.update(data) + decryptor.finalize()
         except Exception:
@@ -337,11 +339,13 @@ class Plugin:
             return None
         return decrypted[:-pad_len]
 
-    def _decrypt_cipher_string(self, encrypted: str) -> str:
+    def _decrypt_cipher_string(self, encrypted: str, enc_key: Optional[bytes] = None, mac_key: Optional[bytes] = None) -> str:
         """Decrypt a Bitwarden cipher string (type 2: AesCbc256_HmacSha256_B64; type 0: AesCbc256_B64)."""
         if not encrypted:
             return ""
-        if self._enc_key is None:
+        enc_key = self._enc_key if enc_key is None else enc_key
+        mac_key = self._mac_key if mac_key is None else mac_key
+        if enc_key is None:
             return encrypted
         try:
             enc_type_s, _rest = encrypted.split(".", 1)
@@ -350,7 +354,7 @@ class Plugin:
             return encrypted
         if enc_type not in (0, 2):
             return f"[unsupported enc type {enc_type}]"
-        raw = self._decrypt_to_bytes(encrypted)
+        raw = self._decrypt_to_bytes(encrypted, enc_key, mac_key)
         if raw is None:
             # Keep raw encrypted only when keys missing; otherwise signal failure.
             if not encrypted.startswith(("0.", "2.")):
@@ -360,6 +364,17 @@ class Plugin:
             return raw.decode("utf-8")
         except UnicodeDecodeError:
             return "[decryption error]"
+
+    def _keys_for_cipher(self, cipher: dict) -> tuple:
+        """Return (enc_key, mac_key) for a cipher, decrypting per-item key when present."""
+        ck = cipher.get("key")
+        if ck and isinstance(ck, str) and ck.startswith(("0.", "2.")):
+            sym = self._decrypt_to_bytes(ck)
+            if sym and len(sym) == 64:
+                return sym[:32], sym[32:]
+            if sym and len(sym) == 32:
+                return sym, self._mac_key
+        return self._enc_key, self._mac_key
 
     # ── public API (called from frontend via @decky/api) ─────
 
@@ -679,12 +694,13 @@ class Plugin:
                 if cipher.get("deletedDate"):
                     continue
 
-                name = self._decrypt_cipher_string(cipher.get("name", ""))
+                enc_key, mac_key = self._keys_for_cipher(cipher)
+                name = self._decrypt_cipher_string(cipher.get("name", ""), enc_key, mac_key)
                 login_data = cipher.get("login") or {}
-                username = self._decrypt_cipher_string(login_data.get("username", ""))
-                password = self._decrypt_cipher_string(login_data.get("password", ""))
+                username = self._decrypt_cipher_string(login_data.get("username", ""), enc_key, mac_key)
+                password = self._decrypt_cipher_string(login_data.get("password", ""), enc_key, mac_key)
                 uris_raw = login_data.get("uris") or []
-                uris = [self._decrypt_cipher_string(u.get("uri", "")) for u in uris_raw]
+                uris = [self._decrypt_cipher_string(u.get("uri", ""), enc_key, mac_key) for u in uris_raw]
 
                 if any(
                     isinstance(v, str) and ("decryption error" in v or "MAC verification failed" in v)
