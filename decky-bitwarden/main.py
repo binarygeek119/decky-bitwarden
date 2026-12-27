@@ -3,6 +3,7 @@ Decky Bitwarden - Backend
 Handles Bitwarden / Vaultwarden API authentication, vault sync, and decryption.
 """
 
+import asyncio
 import os
 import json
 import base64
