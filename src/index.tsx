@@ -284,25 +284,55 @@ function UpdaterPanel() {
     current_version: string;
     latest_version: string;
     update_available: boolean;
+    download_url?: string;
   } | null>(null);
   const [error, setError] = useState("");
+  const [testMode, setTestMode] = useState(false);
 
   const handleCheck = async () => {
     setChecking(true);
     setError("");
+    console.log("[Decky Bitwarden] Checking for updates...");
+    
     try {
       const result = await checkForUpdate();
+      console.log("[Decky Bitwarden] Update check result:", result);
+      
       if (result.success) {
         setUpdateInfo({
           current_version: result.current_version!,
           latest_version: result.latest_version!,
           update_available: result.update_available!,
+          download_url: result.download_url,
         });
+        
+        if (result.update_available) {
+          toaster.toast({
+            title: "Update Available!",
+            body: `v${result.latest_version} is available (you have v${result.current_version})`,
+          });
+        } else {
+          toaster.toast({
+            title: "Up to Date",
+            body: `You're running the latest version (v${result.current_version})`,
+          });
+        }
       } else {
-        setError(result.error || "Update check failed");
+        const errorMsg = result.error || "Update check failed";
+        setError(errorMsg);
+        toaster.toast({
+          title: "Update Check Failed",
+          body: errorMsg,
+        });
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Update check failed");
+      const errorMsg = e instanceof Error ? e.message : "Update check failed";
+      setError(errorMsg);
+      console.error("[Decky Bitwarden] Update check error:", e);
+      toaster.toast({
+        title: "Update Check Failed",
+        body: errorMsg,
+      });
     }
     setChecking(false);
   };
@@ -310,27 +340,75 @@ function UpdaterPanel() {
   const handleUpdate = async () => {
     setUpdating(true);
     setError("");
+    console.log("[Decky Bitwarden] Starting update...");
+    
     try {
       const result = await performUpdate();
+      console.log("[Decky Bitwarden] Update result:", result);
+      
       if (result.success) {
         toaster.toast({
-          title: "Update Complete",
-          body: `Updated to v${result.new_version}. Please restart Decky.`,
+          title: "✓ Update Complete",
+          body: `Updated to v${result.new_version}. Please restart Decky Loader.`,
         });
+        // Update the display
+        setUpdateInfo(prev => prev ? { ...prev, update_available: false, current_version: result.new_version! } : null);
       } else {
-        setError(result.error || "Update failed");
+        const errorMsg = result.error || "Update failed";
+        setError(errorMsg);
+        toaster.toast({
+          title: "Update Failed",
+          body: errorMsg,
+        });
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Update failed");
+      const errorMsg = e instanceof Error ? e.message : "Update failed";
+      setError(errorMsg);
+      console.error("[Decky Bitwarden] Update error:", e);
+      toaster.toast({
+        title: "Update Failed",
+        body: errorMsg,
+      });
     }
     setUpdating(false);
+  };
+
+  const handleTestUpdate = () => {
+    console.log("[Decky Bitwarden] Test mode triggered");
+    toaster.toast({
+      title: "Test Update",
+      body: "Simulating update process (this is a test)",
+    });
+    
+    // Simulate update info
+    setUpdateInfo({
+      current_version: "0.1.5",
+      latest_version: "0.1.6",
+      update_available: true,
+      download_url: "https://example.com/test.zip",
+    });
+    
+    toaster.toast({
+      title: "Test Info",
+      body: "Showing test update info. Real updates require a newer version on GitHub.",
+    });
   };
 
   return (
     <PanelSection title="Updates">
       <PanelSectionRow>
+        <div style={{ fontSize: 11, opacity: 0.7, marginBottom: 8 }}>
+          Current version: v{updateInfo?.current_version || "unknown"}
+        </div>
+      </PanelSectionRow>
+      <PanelSectionRow>
         <ButtonItem layout="below" onClick={handleCheck} disabled={checking || updating}>
           {checking ? "Checking…" : "Check for Updates"}
+        </ButtonItem>
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ButtonItem layout="below" onClick={handleTestUpdate} disabled={checking || updating}>
+          Test Update Button
         </ButtonItem>
       </PanelSectionRow>
       {updateInfo && (
@@ -339,7 +417,19 @@ function UpdaterPanel() {
             <div>Current: v{updateInfo.current_version}</div>
             <div>Latest: v{updateInfo.latest_version}</div>
             {updateInfo.update_available && (
-              <div style={{ color: "#6bff6b", marginTop: 4 }}>Update available!</div>
+              <div style={{ color: "#6bff6b", marginTop: 4, fontWeight: "bold" }}>
+                ✓ Update available!
+              </div>
+            )}
+            {!updateInfo.update_available && (
+              <div style={{ color: "#888", marginTop: 4 }}>
+                You're up to date
+              </div>
+            )}
+            {updateInfo.download_url && (
+              <div style={{ fontSize: 10, opacity: 0.5, marginTop: 4, wordBreak: "break-all" }}>
+                URL: {updateInfo.download_url}
+              </div>
             )}
           </div>
         </PanelSectionRow>
