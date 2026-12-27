@@ -945,13 +945,7 @@ function Content() {
     return (
       <>
         <PinPad title="Vault Locked" message={lockMsg || "Enter PIN to unlock vault."} onSubmit={onPinUnlock} submitLabel="Unlock" />
-        {security?.fingerprint_enabled && (
-          <PanelSection title="Fingerprint">
-            <PanelSectionRow>
-              <ButtonItem layout="below" onClick={onFingerprintUnlock}>Use Fingerprint</ButtonItem>
-            </PanelSectionRow>
-          </PanelSection>
-        )}
+
       </>
     );
   }
