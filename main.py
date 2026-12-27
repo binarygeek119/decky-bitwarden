@@ -8,6 +8,8 @@ import os
 import json
 import base64
 import hashlib
+import hmac
+import secrets
 import uuid
 import shutil
 import tempfile
@@ -22,6 +24,7 @@ import decky
 # These are installed into py_modules/ by the build process
 import aiohttp
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives import hashes, hmac as crypto_hmac
 from cryptography.hazmat.backends import default_backend
 
@@ -31,6 +34,23 @@ def censor_password(password: str, show_chars: int = 4) -> str:
     if not password or len(password) <= show_chars * 2:
         return "****"
     return password[:show_chars] + "*" * (len(password) - show_chars * 2) + password[-show_chars:]
+
+
+def hash_password(password: str, salt: Optional[str] = None, iterations: int = 100_000) -> str:
+    """One-way PBKDF2-HMAC-SHA256 verifier, stored as 'iterations:salt:hash'."""
+    salt_bytes = base64.b64decode(salt) if salt else secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, iterations)
+    return f"{iterations}:{base64.b64encode(salt_bytes).decode('ascii')}:{base64.b64encode(digest).decode('ascii')}"
+
+
+def verify_password_hash(password: str, stored_hash: str) -> bool:
+    """Constant-time verification of a stored PBKDF2 password hash."""
+    try:
+        iterations_s, salt, expected = stored_hash.split(":")
+        candidate = hash_password(password, salt, int(iterations_s))
+        return hmac.compare_digest(candidate, stored_hash)
+    except Exception:
+        return False
 
 
 class Plugin:
@@ -58,11 +78,62 @@ class Plugin:
         except Exception:
             return {}
 
+    def _key_file(self) -> str:
+        return os.path.join(decky.DECKY_USER_HOME, ".config", "decky-bitwarden", ".key")
+
+    def _get_or_create_key(self) -> bytes:
+        """Device-local 256-bit encryption key (0600) used to protect secrets in settings.json."""
+        key_path = self._key_file()
+        if os.path.exists(key_path):
+            with open(key_path, "r") as f:
+                return base64.b64decode(f.read().strip())
+        key = secrets.token_bytes(32)
+        os.makedirs(os.path.dirname(key_path), exist_ok=True)
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(base64.b64encode(key).decode("ascii"))
+        os.chmod(key_path, 0o600)
+        return key
+
+    def _encrypt_secret(self, plaintext: str) -> str:
+        key = self._get_or_create_key()
+        nonce = secrets.token_bytes(12)
+        ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
+        return base64.b64encode(nonce + ciphertext).decode("ascii")
+
+    def _decrypt_secret(self, token: str) -> str:
+        key = self._get_or_create_key()
+        raw = base64.b64decode(token)
+        return AESGCM(key).decrypt(raw[:12], raw[12:], None).decode("utf-8")
+
+    def _get_master_password(self) -> str:
+        """Return the saved master password for local unlock, migrating legacy plaintext on first use."""
+        settings = self._load_settings()
+        enc = settings.get("master_password_enc")
+        if isinstance(enc, str) and enc:
+            try:
+                return self._decrypt_secret(enc)
+            except Exception as e:
+                decky.logger.error(f"Failed to decrypt saved master password: {e}")
+                return ""
+        legacy = settings.get("master_password")
+        if isinstance(legacy, str) and legacy:
+            settings["password_hash"] = hash_password(legacy)
+            settings["master_password_enc"] = self._encrypt_secret(legacy)
+            del settings["master_password"]
+            self._save_settings(settings)
+            decky.logger.info("Migrated plaintext master password to hashed/encrypted storage")
+            return legacy
+        return ""
+
     def _save_settings(self, settings: dict) -> None:
         config_dir = os.path.join(decky.DECKY_USER_HOME, ".config", "decky-bitwarden")
         os.makedirs(config_dir, exist_ok=True)
-        with open(self._settings_file(), "w") as f:
+        path = self._settings_file()
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(settings, f, indent=2)
+        os.chmod(path, 0o600)
 
     @staticmethod
     def _normalize_server_url(value: str) -> str:
@@ -202,7 +273,10 @@ class Plugin:
             settings = self._load_settings()
             settings["server_url"] = self._normalize_server_url(server_url)
             settings["email"] = email
-            settings["master_password"] = master_password
+            if master_password:
+                settings["password_hash"] = hash_password(master_password)
+                settings["master_password_enc"] = self._encrypt_secret(master_password)
+                settings.pop("master_password", None)
             if "device_id" not in settings:
                 settings["device_id"] = str(uuid.uuid4())
             self._save_settings(settings)
@@ -217,14 +291,14 @@ class Plugin:
         return {
             "server_url": self._server_url(),
             "email": settings.get("email", ""),
-            "password": settings.get("master_password", ""),
+            "has_password": bool(self._get_master_password()),
         }
 
     async def login(self) -> dict:
         settings = self._load_settings()
         server_url = self._server_url()
         email = settings.get("email", "")
-        master_password = settings.get("master_password", "")
+        master_password = self._get_master_password()
         device_id = settings.get("device_id", str(uuid.uuid4()))
 
         decky.logger.info(f"Login: using config from {self._settings_file()}")
@@ -633,10 +707,9 @@ class Plugin:
     def _has_saved_credentials(self) -> bool:
         settings = self._load_settings()
         email = settings.get("email")
-        password = settings.get("master_password")
         return (
             isinstance(email, str) and bool(email.strip())
-            and isinstance(password, str) and bool(password.strip())
+            and bool(self._get_master_password())
         )
 
     async def is_logged_in(self) -> dict:

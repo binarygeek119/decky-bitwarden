@@ -17,7 +17,7 @@ const configure = callable<
 
 const getConfig = callable<
   [],
-  { server_url: string; email: string; password: string }
+  { server_url: string; email: string; has_password: boolean }
 >("getConfig");
 
 const login = callable<[], { success: boolean; error?: string }>("login");
@@ -129,6 +129,7 @@ function SettingsPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(initialError || "");
   const [configLoading, setConfigLoading] = useState(true);
+  const [hasSavedPassword, setHasSavedPassword] = useState(false);
 
   const loadConfig = async () => {
     setConfigLoading(true);
@@ -138,7 +139,7 @@ function SettingsPanel({
       console.log("[Decky Bitwarden] Config loaded:", config);
       setServerUrl(config.server_url || "https://vault.bitwarden.com");
       setEmail(config.email || "");
-      setPassword(config.password || "");
+      setHasSavedPassword(!!config.has_password);
     } catch (e) {
       console.error("[Decky Bitwarden] Failed to load config:", e);
     } finally {
@@ -212,6 +213,13 @@ function SettingsPanel({
       <PanelSectionRow>
         <TextField label="Master Password" value={password} onChange={onPasswordChange} bIsPassword />
       </PanelSectionRow>
+      {hasSavedPassword && !password && (
+        <PanelSectionRow>
+          <div style={{ fontSize: 11, opacity: 0.7 }}>
+            A saved master password is stored encrypted; enter it to log in manually.
+          </div>
+        </PanelSectionRow>
+      )}
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={handleLogin} disabled={loading || configLoading}>
           {loading ? "Logging in…" : configLoading ? "Loading saved config…" : "Login"}

@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-27
+
+### Security
+- **No plaintext master password in `settings.json`** - Added `password_hash` (PBKDF2-HMAC-SHA256 verifier) and `master_password_enc` (AES-256-GCM encrypted password, key stored in `~/.config/decky-bitwarden/.key` with 0600 permissions). `settings.json` is also written with 0600 permissions.
+- Existing plaintext `master_password` in `settings.json` is automatically migrated to the hashed/encrypted format on first use.
+- `getConfig` no longer sends the decrypted password to the frontend (returns `has_password` only); the login screen shows a hint that the saved password is encrypted.
+- A one-way hash alone cannot be used to derive Bitwarden's master key, so the encrypted copy is kept for auto-login / vault unlock; the `password_hash` provides a verifier without exposing the password.
+
 ## [0.5.4] - 2026-12-27
 
 ### Fixed
