@@ -642,11 +642,17 @@ class Plugin:
     async def is_logged_in(self) -> dict:
         """Return session state, auto-logging in from settings.json when no token is held."""
         if self._access_token:
+            decky.logger.info("is_logged_in: active session present")
             return {"logged_in": True}
-        if self._logged_out or not self._has_saved_credentials():
+        if self._logged_out:
+            decky.logger.info("is_logged_in: user logged out explicitly")
+            return {"logged_in": False}
+        if not self._has_saved_credentials():
+            decky.logger.info("is_logged_in: no saved credentials")
             return {"logged_in": False}
         decky.logger.info("Auto-login: attempting session restore from saved settings")
         result = await self.login()
+        decky.logger.info(f"Auto-login: result success={result.get('success')}")
         return {
             "logged_in": bool(result.get("success")),
             "auto_login": True,

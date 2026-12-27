@@ -591,22 +591,43 @@ function UpdaterPanel() {
 }
 
 // ── root component ───────────────────────────────────────────
+const SESSION_KEY = "decky-bitwarden-logged-in";
+
+const readStoredLogin = (): boolean => {
+  try {
+    return window.sessionStorage.getItem(SESSION_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+const setStoredLogin = (value: boolean) => {
+  try {
+    if (value) window.sessionStorage.setItem(SESSION_KEY, "1");
+    else window.sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // sessionStorage unavailable; backend session state still applies
+  }
+};
+
 function Content() {
-  const [loggedIn, setLoggedIn] = useState(false);
-  const [checkingSession, setCheckingSession] = useState(true);
+  const [loggedIn, setLoggedIn] = useState(readStoredLogin());
+  const [checkingSession, setCheckingSession] = useState(!readStoredLogin());
   const [autoLoginError, setAutoLoginError] = useState("");
 
   useEffect(() => {
-    // The Python backend keeps the session alive across plugin page closes.
-    // If no session is held (e.g. Decky restarted), it auto-logs in from settings.json.
+    // Keep the UI logged in across page closes via sessionStorage, and let the
+    // backend restore/auto-login from settings.json if its token was lost.
     isLoggedIn()
       .then((result) => {
-        setLoggedIn(!!result.logged_in);
-        if (!result.logged_in && result.error) {
+        const active = !!result.logged_in || readStoredLogin();
+        setLoggedIn(active);
+        if (active) setStoredLogin(true);
+        if (!active && result.error) {
           setAutoLoginError(result.error);
         }
       })
-      .catch(() => setLoggedIn(false))
+      .catch(() => setLoggedIn(readStoredLogin()))
       .finally(() => setCheckingSession(false));
   }, []);
 
@@ -616,6 +637,7 @@ function Content() {
     } catch (e) {
       console.error("[Decky Bitwarden] Logout error:", e);
     }
+    setStoredLogin(false);
     setLoggedIn(false);
   };
 
@@ -633,7 +655,13 @@ function Content() {
     <>
       <UpdaterPanel />
       {!loggedIn ? (
-        <SettingsPanel onLoggedIn={() => setLoggedIn(true)} initialError={autoLoginError} />
+        <SettingsPanel
+          onLoggedIn={() => {
+            setStoredLogin(true);
+            setLoggedIn(true);
+          }}
+          initialError={autoLoginError}
+        />
       ) : (
         <>
           <VaultPanel />

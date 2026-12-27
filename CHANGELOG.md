@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-12-27
+
+### Fixed
+- **Hardened session persistence across plugin page closes** - The UI now remembers the logged-in flag in `sessionStorage` (cleared only on explicit Logout), so reopening the plugin page shows the vault immediately without waiting for/requiring a re-login. The backend still verifies/restores its session from `settings.json` in the background (and `getVault` auto-logs in if the backend token was lost).
+- Added `is_logged_in` log lines to make session diagnostics clearer.
+
 ## [0.5.3] - 2026-12-27
 
 ### Added
