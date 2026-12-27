@@ -28,13 +28,13 @@ const isLoggedIn = callable<
 const logout = callable<[], { success: boolean }>("logout");
 
 const getVault = callable<
-  [search: string],
-  { success: boolean; items?: VaultItem[]; error?: string }
+  [search: string, folder_id?: string],
+  { success: boolean; items?: VaultItem[]; folders?: { id: string; name: string }[]; offline?: boolean; error?: string }
 >("getVault");
 
 const syncVault = callable<
   [],
-  { success: boolean; items?: VaultItem[]; error?: string }
+  { success: boolean; items?: VaultItem[]; folders?: { id: string; name: string }[]; offline?: boolean; error?: string }
 >("syncVault");
 
 const getVersion = callable<[], { version: string }>("getVersion");
@@ -263,6 +263,8 @@ function SettingsPanel({
 // ── Vault panel (search + item detail) ───────────────────────
 function VaultPanel() {
   const [items, setItems] = useState<VaultItem[]>([]);
+  const [folders, setFolders] = useState<{ id: string; name: string }[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState<string>(""); // ""=all, "__none__"=no folder
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<VaultItem | null>(null);
@@ -270,14 +272,15 @@ function VaultPanel() {
   const [offline, setOffline] = useState(false);
   const requestSeq = useRef(0);
 
-  const loadVault = async (term: string) => {
+  const loadVault = async (term: string, folderId: string = selectedFolder) => {
     const seq = ++requestSeq.current;
     setLoading(true);
-    const result = await getVault(term);
+    const result = await getVault(term, folderId);
     if (seq !== requestSeq.current) return; // stale response
     setLoading(false);
     if (result.success && result.items) {
       setItems(result.items);
+      if (result.folders) setFolders(result.folders);
       setOffline(!!(result as any).offline);
       if ((result as any).offline) {
         toaster.toast({ title: "Offline Mode", body: "Showing cached vault" });
@@ -288,14 +291,29 @@ function VaultPanel() {
   };
 
   useEffect(() => {
-    loadVault("");
+    loadVault("", "");
   }, []);
 
   const handleSearch = (value: string) => {
     const term = (value ?? "").toString();
     setSearch(term);
-    loadVault(term);
+    loadVault(term, selectedFolder);
   };
+
+  const cycleFolder = () => {
+    const options = ["", "__none__", ...folders.map((f) => f.id)];
+    const idx = options.indexOf(selectedFolder);
+    const next = options[(idx + 1) % options.length];
+    setSelectedFolder(next);
+    loadVault(search, next);
+  };
+
+  const selectedFolderName =
+    selectedFolder === ""
+      ? "All folders"
+      : selectedFolder === "__none__"
+        ? "No folder"
+        : (folders.find((f) => f.id === selectedFolder)?.name || "Folder");
 
   // Use useCallback with extractValue for the search onChange
   const onSearchChange = useCallback((...args: any[]) => handleSearch(extractValue(...args)), []);
@@ -362,10 +380,12 @@ function VaultPanel() {
     try {
       const result = await syncVault();
       if (result.success && result.items) {
-        setItems(result.items);
+        if (result.folders) setFolders(result.folders);
+        setOffline(!!(result as any).offline);
+        await loadVault(search, selectedFolder);
         toaster.toast({ 
           title: "✓ Sync Complete", 
-          body: `Found ${result.items.length} login${result.items.length === 1 ? '' : 's'}` 
+          body: (result as any).offline ? "Showing cached vault (offline)" : `Vault synced (${result.items.length} login${result.items.length === 1 ? '' : 's'})` 
         });
       } else {
         toaster.toast({ 
@@ -392,6 +412,11 @@ function VaultPanel() {
           </div>
         </PanelSectionRow>
       )}
+      <PanelSectionRow>
+        <ButtonItem layout="below" onClick={cycleFolder}>
+          Folder: {selectedFolderName}
+        </ButtonItem>
+      </PanelSectionRow>
       <PanelSectionRow>
         <TextField label="Search" value={search} onChange={onSearchChange} />
       </PanelSectionRow>

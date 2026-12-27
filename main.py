@@ -83,22 +83,31 @@ class Plugin:
                 payload = json.load(f)
             data = payload.get("data")
             if isinstance(data, str) and data:
-                payload["items"] = json.loads(self._decrypt_secret(data))
+                decrypted = json.loads(self._decrypt_secret(data))
+                # v1: data is a list of items; v2: data is {"items": [...], "folders": [...]}
+                if isinstance(decrypted, list):
+                    payload["items"] = decrypted
+                    payload["folders"] = payload.get("folders", [])
+                elif isinstance(decrypted, dict):
+                    payload["items"] = decrypted.get("items", [])
+                    payload["folders"] = decrypted.get("folders", [])
             if not isinstance(payload.get("items"), list):
                 payload["items"] = []
+            if not isinstance(payload.get("folders"), list):
+                payload["folders"] = []
             return payload
         except Exception:
             return {}
 
-    def _save_cache(self, items: list) -> None:
+    def _save_cache(self, items: list, folders: Optional[list] = None) -> None:
         try:
             os.makedirs(self._config_dir(), exist_ok=True)
             payload = {
-                "version": 1,
+                "version": 2,
                 "saved_at": int(time.time()),
                 "server_url": self._server_url(),
                 "email": (self._load_settings().get("email") or ""),
-                "data": self._encrypt_secret(json.dumps(items, ensure_ascii=False)),
+                "data": self._encrypt_secret(json.dumps({"items": items, "folders": folders or []}, ensure_ascii=False)),
             }
             path = self._cache_file()
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -521,12 +530,17 @@ class Plugin:
             decky.logger.error(f"sync_vault: FAILED - {result.get('error')}")
         return result
 
-    def _cached_vault(self, search: str = "", error: str = "") -> Optional[dict]:
+    def _cached_vault(self, search: str = "", folder_id: str = "", error: str = "") -> Optional[dict]:
         cache = self._load_cache()
         items = cache.get("items") or []
-        if not items:
+        folders = cache.get("folders") or []
+        if not items and not folders:
             return None
         search_lower = search.lower() if search else ""
+        if folder_id == "__none__":
+            items = [i for i in items if not i.get("folderId")]
+        elif folder_id:
+            items = [i for i in items if i.get("folderId") == folder_id]
         if search_lower:
             items = [
                 i for i in items
@@ -539,19 +553,20 @@ class Plugin:
         return {
             "success": True,
             "items": items,
+            "folders": folders,
             "offline": True,
             "cached_at": cache.get("saved_at"),
             "error": error or "Offline: showing cached vault",
         }
 
-    async def get_vault(self, search: str = "") -> dict:
-        """Return decrypted login items, optionally filtered by search term."""
+    async def get_vault(self, search: str = "", folder_id: str = "") -> dict:
+        """Return decrypted login items, optionally filtered by search term and folder."""
         if not self._access_token:
             decky.logger.info("get_vault: no active token, auto-logging in from settings")
             result = await self.login()
             if not result["success"]:
                 decky.logger.error(f"get_vault: auto-login failed: {result.get('error')}")
-                cached = self._cached_vault(search, result.get("error", ""))
+                cached = self._cached_vault(search, folder_id, result.get("error", ""))
                 return cached or result
 
         server_url = self._server_url()
@@ -565,28 +580,28 @@ class Plugin:
                         decky.logger.info("get_vault: token expired, re-logging in")
                         login_result = await self.login()
                         if not login_result["success"]:
-                            cached = self._cached_vault(search, login_result.get("error", ""))
+                            cached = self._cached_vault(search, folder_id, login_result.get("error", ""))
                             return cached or login_result
                         headers = {"Authorization": f"Bearer {self._access_token}"}
                         async with self._request("GET", f"{server_url}/api/sync", headers=headers) as resp2:
                             if resp2.status != 200:
-                                cached = self._cached_vault(search, f"Sync failed ({resp2.status})")
+                                cached = self._cached_vault(search, folder_id, f"Sync failed ({resp2.status})")
                                 return cached or {"success": False, "error": f"Sync failed ({resp2.status})"}
                             sync_data = await resp2.json()
                     elif resp.status != 200:
-                        cached = self._cached_vault(search, f"Sync failed ({resp.status})")
+                        cached = self._cached_vault(search, folder_id, f"Sync failed ({resp.status})")
                         return cached or {"success": False, "error": f"Sync failed ({resp.status})"}
                     else:
                         sync_data = await resp.json()
             except asyncio.TimeoutError:
                 decky.logger.error("get_vault: sync request timed out")
                 self._access_token = None
-                cached = self._cached_vault(search, "Vault sync timed out")
+                cached = self._cached_vault(search, folder_id, "Vault sync timed out")
                 return cached or {"success": False, "error": "Vault sync timed out. Please try again."}
             except Exception as e:
                 decky.logger.error(f"get_vault: network error: {e}")
                 self._access_token = None
-                cached = self._cached_vault(search, f"Cannot reach server: {e}")
+                cached = self._cached_vault(search, folder_id, f"Cannot reach server: {e}")
                 return cached or {"success": False, "error": f"Cannot reach server: {e}"}
 
             # If sync provides a protected symmetric key, decrypt it with the stretched master key.
@@ -607,6 +622,16 @@ class Plugin:
                         self._enc_key, self._mac_key = stretched_enc, stretched_mac
             except Exception as e:
                 decky.logger.warning(f"get_vault: could not decrypt profile key: {e}")
+
+            folders = []
+            for f in (sync_data.get("folders") or []):
+                if f.get("deletedDate"):
+                    continue
+                fid = f.get("id", "")
+                fname = self._decrypt_cipher_string(f.get("name", ""))
+                if fid:
+                    folders.append({"id": fid, "name": fname or "Unnamed folder"})
+            folders.sort(key=lambda x: x["name"].lower())
 
             # Some server versions omit ciphers from /api/sync; fall back to /api/ciphers.
             ciphers = sync_data.get("ciphers") or []
@@ -674,13 +699,14 @@ class Plugin:
                         "username": username,
                         "password": password,
                         "uris": uris,
+                        "folderId": cipher.get("folderId"),
                         "favorite": cipher.get("favorite", False),
                     }
                 )
 
             # Sort: favorites first, then alphabetical
             all_items.sort(key=lambda i: (not i["favorite"], i["name"].lower()))
-            self._save_cache(all_items)
+            self._save_cache(all_items, folders)
             decky.logger.info(f"get_vault: cached {len(all_items)} login items (decrypt_failures={decrypt_failures})")
             if decrypt_failures:
                 decky.logger.warning(
@@ -688,13 +714,17 @@ class Plugin:
                 )
 
             items = all_items
+            if folder_id == "__none__":
+                items = [i for i in items if not i.get("folderId")]
+            elif folder_id:
+                items = [i for i in items if i.get("folderId") == folder_id]
             if search_lower:
                 items = [
-                    i for i in all_items
+                    i for i in items
                     if search_lower in " ".join([i.get("name", ""), i.get("username", "")] + (i.get("uris") or [])).lower()
                 ]
 
-            return {"success": True, "items": items}
+            return {"success": True, "items": items, "folders": folders}
 
         except Exception as e:
             decky.logger.error(f"Decky Bitwarden vault error: {e}")
@@ -904,8 +934,8 @@ class Plugin:
     async def isLoggedIn(self) -> dict:
         return await self.is_logged_in()
 
-    async def getVault(self, search: str = "") -> dict:
-        return await self.get_vault(search)
+    async def getVault(self, search: str = "", folder_id: str = "") -> dict:
+        return await self.get_vault(search, folder_id)
 
     async def syncVault(self) -> dict:
         return await self.sync_vault()
