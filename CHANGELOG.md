@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.24] - 2026-12-27
+
+### Changed
+- Version bump for release packaging.
+
+## [0.5.23] - 2026-12-27
+
+### Fixed
+- **Clipboard copy (plain text)** - Copy now uses a backend system-clipboard path (`wl-copy`/`xclip`/`xsel`) first, so Steam Deck Game Mode receives plain text instead of a `data:text/plain,...` clipboard value; browser fallbacks remain.
+
+## [0.5.22] - 2026-12-27
+
+### Fixed
+- **Clipboard copy on Steam Deck** - Username/password/URI copy now uses a CEF-safe fallback (`textarea` + `execCommand`) before `navigator.clipboard`, fixing cases where copy failed or produced the wrong clipboard contents in Game Mode.
+
+## [0.5.21] - 2026-12-27
+
+### Changed
+- Hide manual fingerprint button on the lock screen (auto-start fingerprint unlock handles it).
+
+## [0.5.20] - 2026-12-27
+
+### Changed
+- Confirm before disabling fingerprint unlock.
+
+## [0.5.19] - 2026-12-27
+
+### Changed
+- Confirm before clearing PIN.
+
 ## [0.5.18] - 2026-12-27
 
 ### Changed

@@ -39,6 +39,10 @@ const syncVault = callable<
 >("syncVault");
 
 const getVersion = callable<[], { version: string }>("getVersion");
+const copyToClipboardBackend = callable<
+  [text: string],
+  { success: boolean; method?: string; error?: string }
+>("copy_to_clipboard");
 
 const getSecuritySettings = callable<
   [],
@@ -117,12 +121,52 @@ function extractValue(...args: any[]): string {
 }
 
 // ── clipboard helper (Steam UI is Chromium-based) ───────────
-async function copyToClipboard(text: string, label: string) {
+function copyTextFallback(text: string): boolean {
   try {
-    await navigator.clipboard.writeText(text);
-    toaster.toast({ title: `Copied ${label}`, body: text });
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.setAttribute("readonly", "");
+    el.style.position = "fixed";
+    el.style.left = "-9999px";
+    el.style.top = "0";
+    el.style.opacity = "0";
+    document.body.appendChild(el);
+    el.focus();
+    el.select();
+    el.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(el);
+    return ok;
   } catch {
-    toaster.toast({ title: label, body: text });
+    return false;
+  }
+}
+
+async function copyToClipboard(text: string, label: string) {
+  const value = String(text ?? "");
+
+  // Prefer backend clipboard (system clipboard via wl-copy/xclip/xsel) so
+  // Steam Deck Game Mode gets plain text, not a data: URL.
+  try {
+    const result = await copyToClipboardBackend(value);
+    if (result?.success) {
+      toaster.toast({ title: `Copied ${label}`, body: value });
+      return;
+    }
+  } catch {
+    // fall through to browser methods
+  }
+
+  if (copyTextFallback(value)) {
+    toaster.toast({ title: `Copied ${label}`, body: value });
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(value);
+    toaster.toast({ title: `Copied ${label}`, body: value });
+  } catch {
+    toaster.toast({ title: `Copy failed`, body: `Could not copy ${label.toLowerCase()}` });
   }
 }
 

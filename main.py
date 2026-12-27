@@ -986,6 +986,50 @@ class Plugin:
     async def verifyFingerprint(self) -> dict:
         return await self.verify_fingerprint()
 
+    async def copy_to_clipboard(self, text: str = "") -> dict:
+        """Copy text to system clipboard (best-effort on SteamOS)."""
+        import subprocess, shutil, os
+        data = (text or "")
+        if not isinstance(data, str):
+            data = str(data)
+        payload = data.encode("utf-8")
+
+        env = os.environ.copy()
+        # Best-effort: ensure clipboard tools can reach the gamescope session
+        env.setdefault("DISPLAY", ":0")
+        env.setdefault("WAYLAND_DISPLAY", "wayland-0")
+        if not env.get("XDG_RUNTIME_DIR"):
+            uid = os.getuid()
+            runtime = f"/run/user/{uid}"
+            if os.path.isdir(runtime):
+                env["XDG_RUNTIME_DIR"] = runtime
+        if not env.get("DBUS_SESSION_BUS_ADDRESS") and env.get("XDG_RUNTIME_DIR"):
+            bus = os.path.join(env["XDG_RUNTIME_DIR"], "bus")
+            if os.path.exists(bus):
+                env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+
+        cmds = []
+        for name, cmd in [
+            ("wl-copy", ["wl-copy"]),
+            ("xclip", ["xclip", "-selection", "clipboard"]),
+            ("xsel", ["xsel", "--clipboard", "--input"]),
+        ]:
+            if shutil.which(name):
+                cmds.append((name, cmd))
+        if not cmds:
+            return {"success": False, "error": "No clipboard tool found (wl-copy/xclip/xsel)"}
+
+        last_err = None
+        for name, cmd in cmds:
+            try:
+                r = subprocess.run(cmd, input=payload, capture_output=True, timeout=5, env=env)
+                if r.returncode == 0:
+                    return {"success": True, "method": name}
+                last_err = (r.stderr or b"").decode(errors="ignore").strip() or f"{name} exit {r.returncode}"
+            except Exception as e:
+                last_err = f"{name}: {e}"
+        return {"success": False, "error": last_err or "Copy failed"}
+
     # ── session state ─────────────────────────────────────────
 
     def _has_saved_credentials(self) -> bool:
