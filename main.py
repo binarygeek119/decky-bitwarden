@@ -12,6 +12,7 @@ import uuid
 import shutil
 import tempfile
 import zipfile
+import ssl
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -61,6 +62,13 @@ class Plugin:
         with open(self._settings_file(), "w") as f:
             json.dump(settings, f, indent=2)
 
+    def _server_url(self) -> str:
+        settings = self._load_settings()
+        url = (settings.get("server_url") or "https://vault.bitwarden.com").strip().rstrip("/")
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        return url
+
     async def _get_session(self, insecure: bool = False) -> aiohttp.ClientSession:
         if (
             self._session is None
@@ -71,10 +79,24 @@ class Plugin:
                 await self._session.close()
             timeout = aiohttp.ClientTimeout(total=15, connect=10)
             # Verify certificates by default; fall back to unverified only if SteamOS CA setup fails.
-            connector = aiohttp.TCPConnector(ssl=False) if insecure else aiohttp.TCPConnector()
+            # trust_env=True honours HTTP(S)_PROXY / NO_PROXY if configured on SteamOS.
+            connector = (
+                aiohttp.TCPConnector(ssl=False) if insecure else aiohttp.TCPConnector()
+            )
             self._insecure_session = insecure
-            self._session = aiohttp.ClientSession(timeout=timeout, connector=connector)
+            self._session = aiohttp.ClientSession(
+                timeout=timeout, connector=connector, trust_env=True
+            )
         return self._session
+
+    @staticmethod
+    def _is_ssl_error(exc: Exception) -> bool:
+        if isinstance(exc, (aiohttp.ClientSSLError, ssl.SSLError)):
+            return True
+        msg = str(exc).lower()
+        return "ssl" in msg and any(
+            word in msg for word in ("certificate", "verification", "ssl:true", "sslcert")
+        )
 
     @asynccontextmanager
     async def _request(self, method: str, url: str, **kwargs):
@@ -83,13 +105,16 @@ class Plugin:
         try:
             async with session.request(method, url, **kwargs) as resp:
                 yield resp
-        except aiohttp.ClientSSLError:
-            decky.logger.warning(
-                f"SSL verification failed for {url}; retrying with verification disabled"
-            )
-            session = await self._get_session(insecure=True)
-            async with session.request(method, url, **kwargs) as resp:
-                yield resp
+        except Exception as e:
+            if not self._insecure_session and self._is_ssl_error(e):
+                decky.logger.warning(
+                    f"SSL verification failed for {url}, retrying unverified: {e}"
+                )
+                session = await self._get_session(insecure=True)
+                async with session.request(method, url, **kwargs) as resp:
+                    yield resp
+            else:
+                raise
 
     def _derive_keys(self, master_key: bytes) -> None:
         """Split the master key into encKey and macKey via HKDF-Expand."""
@@ -179,7 +204,7 @@ class Plugin:
 
     async def login(self) -> dict:
         settings = self._load_settings()
-        server_url = settings.get("server_url", "https://vault.bitwarden.com")
+        server_url = self._server_url()
         email = settings.get("email", "")
         master_password = settings.get("master_password", "")
         device_id = settings.get("device_id", str(uuid.uuid4()))
@@ -204,24 +229,31 @@ class Plugin:
 
         try:
             # 1. Pre-login: get KDF parameters
+            # Bitwarden uses /identity/accounts/prelogin; some Vaultwarden setups use /api/accounts/prelogin.
             decky.logger.info("Login: step 1/4 - prelogin request")
-            try:
-                async with self._request(
-                    "POST",
-                    f"{server_url}/identity/accounts/prelogin",
-                    json={"email": email},
-                ) as resp:
-                    if resp.status != 200:
-                        body = await resp.text()
-                        decky.logger.error(f"Login: prelogin failed ({resp.status}): {body[:200]}")
-                        return {"success": False, "error": f"Pre-login failed ({resp.status})"}
-                    prelogin = await resp.json()
-            except asyncio.TimeoutError:
-                decky.logger.error("Login: prelogin request timed out")
-                return {"success": False, "error": f"Connection timed out. Check server URL: {server_url}"}
-            except Exception as e:
-                decky.logger.error(f"Login: prelogin network error: {e}")
-                return {"success": False, "error": f"Cannot reach {server_url}: {e}"}
+            prelogin = None
+            last_error = ""
+            for path in ("/identity/accounts/prelogin", "/api/accounts/prelogin"):
+                url = f"{server_url}{path}"
+                try:
+                    async with self._request("POST", url, json={"email": email}) as resp:
+                        if resp.status == 200:
+                            prelogin = await resp.json()
+                            decky.logger.info(f"Login: prelogin succeeded at {url}")
+                            break
+                        body = (await resp.text())[:200]
+                        last_error = f"{url} returned HTTP {resp.status}: {body}"
+                        decky.logger.warning(f"Login: prelogin failed at {url} ({resp.status}): {body}")
+                        if resp.status != 404:
+                            break
+                except asyncio.TimeoutError:
+                    last_error = f"{url} timed out"
+                    decky.logger.error(f"Login: {last_error}")
+                except Exception as e:
+                    last_error = f"{url}: {type(e).__name__}: {e}"
+                    decky.logger.error(f"Login: prelogin network error: {last_error}")
+            if prelogin is None:
+                return {"success": False, "error": f"Cannot reach server for pre-login: {last_error}"}
 
             kdf_type = prelogin.get("kdf", 0)
             if kdf_type != 0:
@@ -272,7 +304,7 @@ class Plugin:
                     if resp.status != 200:
                         body = await resp.text()
                         decky.logger.error(f"Login: OAuth failed ({resp.status}): {body[:200]}")
-                        return {"success": False, "error": f"Login failed ({resp.status}). Check email and password."}
+                        return {"success": False, "error": f"Login failed ({resp.status}): {body[:150]}"}
                     auth = await resp.json()
             except asyncio.TimeoutError:
                 decky.logger.error("Login: OAuth request timed out")
@@ -307,8 +339,7 @@ class Plugin:
             if not result["success"]:
                 return result
 
-        settings = self._load_settings()
-        server_url = settings.get("server_url", "https://vault.bitwarden.com")
+        server_url = self._server_url()
 
         try:
             headers = {"Authorization": f"Bearer {self._access_token}"}

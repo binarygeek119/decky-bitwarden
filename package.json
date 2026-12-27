@@ -1,6 +1,6 @@
 {
   "name": "decky-bitwarden",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Access your Bitwarden vault from your Steam Deck with auto-updates",
   "type": "module",
   "scripts": {

@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.9] - 2026-12-27
+
+### Fixed
+- **Pre-login connection errors** - Normalize the configured server URL (strip trailing slashes, add `https://` if missing), try both `/identity/accounts/prelogin` and `/api/accounts/prelogin`, and return the exact attempted URL + error class in the UI toast.
+- **SSL fallback robustness** - Detect certificate verification failures from both `aiohttp.ClientSSLError` and wrapped SSL error messages, then retry with verification disabled (verified locally against a self-signed HTTPS server using bundled aiohttp 3.14.5).
+- Respect `HTTP(S)_PROXY`/`NO_PROXY` environment variables via `ClientSession(trust_env=True)`.
+- OAuth login errors now include the server's response body for easier diagnosis.
+
 ## [0.4.8] - 2026-12-27
 
 ### Fixed
