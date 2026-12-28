@@ -21,7 +21,7 @@ const getConfig = callable<
   { server_url: string; email: string; has_password: boolean }
 >("getConfig");
 
-const login = callable<[], { success: boolean; error?: string }>("login");
+const login = callable<[otp?: string], { success: boolean; error?: string; needs_device_otp?: boolean }>("login");
 const isLoggedIn = callable<
   [],
   { logged_in: boolean; auto_login?: boolean; error?: string }
@@ -186,6 +186,8 @@ function SettingsPanel({
   const [configLoading, setConfigLoading] = useState(true);
   const [hasSavedPassword, setHasSavedPassword] = useState(false);
   const [autoTried, setAutoTried] = useState(false);
+  const [deviceOtp, setDeviceOtp] = useState("");
+  const [needsDeviceOtp, setNeedsDeviceOtp] = useState(false);
 
   const loadConfig = async () => {
     setConfigLoading(true);
@@ -214,11 +216,14 @@ function SettingsPanel({
         setLoading(true);
         setError("");
         try {
-          const result = await login();
+          const result = await login("");
           if (result.success) {
             toaster.toast({ title: "Decky Bitwarden", body: "Logged in!" });
             onLoggedIn();
             return;
+          }
+          if (result.needs_device_otp) {
+            setNeedsDeviceOtp(true);
           }
           setError(result.error || "Auto-login failed. Enter your master password.");
         } catch (e) {
@@ -252,15 +257,20 @@ function SettingsPanel({
         body: "Configuration saved to disk"
       });
       
-      // Step 2: Attempt login
-      const result = await login();
+      // Step 2: Attempt login (including the new-device email code when required)
+      const result = await login(needsDeviceOtp ? deviceOtp.trim() : "");
       if (result.success) {
+        setNeedsDeviceOtp(false);
+        setDeviceOtp("");
         toaster.toast({ title: "Decky Bitwarden", body: "Logged in!" });
         onLoggedIn();
       } else {
+        if (result.needs_device_otp) {
+          setNeedsDeviceOtp(true);
+        }
         setError(result.error || "Login failed");
         toaster.toast({
-          title: "Login Failed",
+          title: result.needs_device_otp ? "Verification Required" : "Login Failed",
           body: result.error || "Invalid credentials or connection error"
         });
       }
@@ -279,7 +289,17 @@ function SettingsPanel({
   // onChange receives (...args) so we spread all arguments to extractValue
   const onServerUrlChange = useCallback((...args: any[]) => setServerUrl(extractValue(...args)), []);
   const onEmailChange = useCallback((...args: any[]) => setEmail(extractValue(...args)), []);
-  const onPasswordChange = useCallback((...args: any[]) => setPassword(extractValue(...args)), []);
+  const onPasswordChange = useCallback((...args: any[]) => {
+    const raw = String(extractValue(...args) ?? "");
+    setPassword((prev) => {
+      const bullets = (raw.match(/•/g) || []).length;
+      const typed = raw.replace(/•/g, "");
+      const kept = Math.min(prev.length, bullets);
+      if (!typed) return prev.slice(0, kept);
+      return prev.slice(0, kept) + typed;
+    });
+  }, []);
+  const onDeviceOtpChange = useCallback((...args: any[]) => setDeviceOtp(extractValue(...args)), []);
 
   return (
     <PanelSection title="Login">
@@ -290,8 +310,20 @@ function SettingsPanel({
         <TextField label="Email" value={email} onChange={onEmailChange} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <TextField label="Master Password" value={password} onChange={onPasswordChange} bIsPassword />
+        <TextField label="Master Password" value={"•".repeat(password.length)} onChange={onPasswordChange} />
       </PanelSectionRow>
+      {needsDeviceOtp && (
+        <PanelSectionRow>
+          <TextField label="Email verification code" value={deviceOtp} onChange={onDeviceOtpChange} />
+        </PanelSectionRow>
+      )}
+      {needsDeviceOtp && (
+        <PanelSectionRow>
+          <div style={{ fontSize: 11, opacity: 0.7 }}>
+            Bitwarden emailed a code for this new device. Enter it and press the button again.
+          </div>
+        </PanelSectionRow>
+      )}
       {hasSavedPassword && !password && (
         <PanelSectionRow>
           <div style={{ fontSize: 11, opacity: 0.7 }}>

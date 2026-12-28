@@ -22,19 +22,15 @@ from typing import Optional
 
 import decky
 
+# Bitwarden's identity server rejects password grants without this header.
+BITWARDEN_CLIENT_VERSION = "2026.12.0"
+
 # These are installed into py_modules/ by the build process
 import aiohttp
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives import hashes, hmac as crypto_hmac
 from cryptography.hazmat.backends import default_backend
-
-
-def censor_password(password: str, show_chars: int = 4) -> str:
-    """Censor a password for safe logging/display. Shows only first/last few chars."""
-    if not password or len(password) <= show_chars * 2:
-        return "****"
-    return password[:show_chars] + "*" * (len(password) - show_chars * 2) + password[-show_chars:]
 
 
 def hash_password(password: str, salt: Optional[str] = None, iterations: int = 100_000) -> str:
@@ -231,7 +227,10 @@ class Plugin:
             )
             self._insecure_session = insecure
             self._session = aiohttp.ClientSession(
-                timeout=timeout, connector=connector, trust_env=True
+                timeout=timeout,
+                connector=connector,
+                trust_env=True,
+                headers={"Bitwarden-Client-Version": BITWARDEN_CLIENT_VERSION},
             )
         return self._session
 
@@ -414,7 +413,7 @@ class Plugin:
                 "has_password": bool(settings.get("master_password_enc") or settings.get("master_password")),
             }
 
-    async def login(self) -> dict:
+    async def login(self, otp: str = "") -> dict:
         settings = self._load_settings()
         server_url = self._server_url()
         email = settings.get("email", "")
@@ -437,7 +436,7 @@ class Plugin:
             decky.logger.error(f"Login: invalid server URL: {repr(server_url)}")
             return {"success": False, "error": "Invalid server URL. Please reconfigure."}
 
-        decky.logger.info(f"Login: starting for {email} on {server_url} (password: {censor_password(master_password)})")
+        decky.logger.info(f"Login: starting for {email} on {server_url}")
 
         try:
             # 1. Pre-login: get KDF parameters
@@ -511,12 +510,31 @@ class Plugin:
                         "deviceType": 21,  # Linux
                         "deviceName": "decky-bitwarden",
                         "deviceIdentifier": device_id,
+                        **({"NewDeviceOtp": otp.strip()} if isinstance(otp, str) and otp.strip() else {}),
                     },
                 ) as resp:
                     if resp.status != 200:
                         body = await resp.text()
                         decky.logger.error(f"Login: OAuth failed ({resp.status}): {body[:200]}")
-                        return {"success": False, "error": f"Login failed ({resp.status}): {body[:150]}"}
+                        needs_device_otp = False
+                        message = f"Login failed ({resp.status})"
+                        try:
+                            err = json.loads(body)
+                            desc = str(err.get("error_description") or "")
+                            detail = str((err.get("ErrorModel") or {}).get("Message") or desc)
+                            if err.get("error") == "device_error" and (
+                                "new device" in desc.lower() or "device verification" in desc.lower()
+                            ):
+                                needs_device_otp = True
+                                if isinstance(otp, str) and otp.strip():
+                                    message = "Invalid or expired verification code."
+                                else:
+                                    message = "Bitwarden sent a verification code to your email for this new device."
+                            elif detail:
+                                message = f"Login failed: {detail}"
+                        except Exception:
+                            pass
+                        return {"success": False, "error": message, "needs_device_otp": needs_device_otp}
                     auth = await resp.json()
             except asyncio.TimeoutError:
                 decky.logger.error("Login: OAuth request timed out")
